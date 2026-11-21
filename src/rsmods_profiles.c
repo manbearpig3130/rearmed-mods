@@ -1,5 +1,6 @@
 // The player's profiles: where the game saves them, and their names, for ProfileToLoad (mod_autoload.c) and the
-// profile backups (mod_profile_backups.c).
+// profile backups (mod_profile_backups.c); and a profile edited and written back, for More Song Lists
+// (mod_song_lists.c).
 //
 // The save folder is Steam Cloud's: <account>/221680/remote, with one <id>_PRFLDB per profile and LocalProfiles.json,
 // their list. RS Re-ARMed's Steam layer keeps it in the edition's steam folder (../steam from the game folder, or
@@ -17,6 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #include <zlib.h>
 
 #include "rsmods.h"
@@ -145,6 +147,65 @@ fail:
   free(z);
   free(out);
   return NULL;
+}
+
+// ------------------------------------------------------------------------------------------------
+// A profile edited: its file read, and written back as the game writes one
+// ------------------------------------------------------------------------------------------------
+int rsm_profiles_files(const char *folder, char names[][256], int max) {
+  int n = 0;
+  DIR *d = opendir(folder);
+  for (struct dirent *e; d && (e = readdir(d)) && n < max;) {
+    size_t len = strlen(e->d_name);
+    if (len > 7 && len < 256 && e->d_name[0] != '.' && !strcmp(e->d_name + len - 7, "_PRFLDB"))
+      snprintf(names[n++], 256, "%s", e->d_name);
+  }
+  if (d) closedir(d);
+  return n;
+}
+
+uint8_t *rsm_profile_read(const char *folder, const char *name, size_t *n) {
+  char path[1300];
+  snprintf(path, sizeof path, "%s/%s", folder, name);
+  FILE *f = fopen(path, "rb");
+  if (!f) return NULL;
+  uint8_t *d = NULL;
+  if (!fseek(f, 0, SEEK_END)) {
+    long len = ftell(f);
+    rewind(f);
+    if (len > 20 && len < (64l << 20) && (d = malloc((size_t)len)) && fread(d, 1, (size_t)len, f) != (size_t)len) {
+      free(d);
+      d = NULL;
+    }
+    if (d) *n = (size_t)len;
+  }
+  fclose(f);
+  return d;
+}
+
+// To a new file, on the disk before it is renamed over the profile: the game, or the Mac, may stop at any moment
+static int write_file(const char *folder, const char *name, const uint8_t *data, size_t n) {
+  char path[1300], part[1400];
+  snprintf(path, sizeof path, "%s/%s", folder, name);
+  snprintf(part, sizeof part, "%s/.%s.rearmed-mods", folder, name);
+  FILE *f = fopen(part, "wb");
+  if (!f) return 0;
+  int ok = fwrite(data, 1, n, f) == n && !fflush(f) && !fsync(fileno(f));
+  ok = !fclose(f) && ok;
+  if (ok && !rename(part, path)) return 1;
+  unlink(part);
+  return 0;
+}
+
+int rsm_profile_write(const char *folder, const char *name, const uint8_t *was, const char *json,
+                      const uint8_t key[32]) {
+  size_t m = 0;
+  uint8_t *out = rsm_profiles_encode(json, was, key, &m);
+  char *back = out ? rsm_profiles_decode(out, m, key) : NULL;
+  int ok = back && !strcmp(back, json) && write_file(folder, name, out, m);
+  free(back);
+  free(out);
+  return ok;
 }
 
 // ------------------------------------------------------------------------------------------------

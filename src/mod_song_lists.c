@@ -12,11 +12,9 @@
 // (rsm_profiles_encode), and only once the new file decodes to the edited JSON: to a new file in the save folder,
 // renamed over the profile. The game then has the lists, and saves them as its own. Off, nothing is changed: the
 // lists stay as they are. Non-Stop Play offers the first six only (README: Not on macOS yet).
-#include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
 #include "rsmods.h"
 
@@ -24,43 +22,10 @@
 #define MAX_LISTS 20
 #define MAX_PROFILES 64
 
-static uint8_t *read_profile(const char *path, size_t *n) {
-  FILE *f = fopen(path, "rb");
-  if (!f) return NULL;
-  uint8_t *d = NULL;
-  if (!fseek(f, 0, SEEK_END)) {
-    long len = ftell(f);
-    rewind(f);
-    if (len > 20 && len < (64l << 20) && (d = malloc((size_t)len)) && fread(d, 1, (size_t)len, f) != (size_t)len) {
-      free(d);
-      d = NULL;
-    }
-    if (d) *n = (size_t)len;
-  }
-  fclose(f);
-  return d;
-}
-
-// To a new file, on the disk before it is renamed over the profile: the game, or the Mac, may stop at any moment
-static int write_profile(const char *folder, const char *name, const uint8_t *data, size_t n) {
-  char path[1300], part[1400];
-  snprintf(path, sizeof path, "%s/%s", folder, name);
-  snprintf(part, sizeof part, "%s/.%s.rearmed-mods", folder, name);
-  FILE *f = fopen(part, "wb");
-  if (!f) return 0;
-  int ok = fwrite(data, 1, n, f) == n && !fflush(f) && !fsync(fileno(f));
-  ok = !fclose(f) && ok;
-  if (ok && !rename(part, path)) return 1;
-  unlink(part);
-  return 0;
-}
-
 static void apply(const char *folder, const char *name, const uint8_t key[32], int want) {
-  char path[1300];
-  snprintf(path, sizeof path, "%s/%s", folder, name);
-  size_t n = 0, m = 0;
-  uint8_t *data = read_profile(path, &n), *out = NULL;
-  char *json = data ? rsm_profiles_decode(data, n, key) : NULL, *edited = NULL, *back = NULL;
+  size_t n = 0;
+  uint8_t *data = rsm_profile_read(folder, name, &n);
+  char *json = data ? rsm_profiles_decode(data, n, key) : NULL, *edited = NULL;
   int had, now;
   if (!json) {
     rsm_log("more song lists: %s can't be read", name);
@@ -73,9 +38,7 @@ static void apply(const char *folder, const char *name, const uint8_t key[32], i
       rsm_log("more song lists: %s keeps %d song lists: the lists after %d have songs", name, had, want);
     goto done;
   }
-  out = rsm_profiles_encode(edited, data, key, &m);
-  back = out ? rsm_profiles_decode(out, m, key) : NULL;
-  if (!back || strcmp(back, edited) || !write_profile(folder, name, out, m)) {
+  if (!rsm_profile_write(folder, name, data, edited, key)) {
     fprintf(stderr, "[rsmods] more song lists: couldn't write %s/%s: it stays as it was\n", folder, name);
     goto done;
   }
@@ -84,8 +47,6 @@ static void apply(const char *folder, const char *name, const uint8_t key[32], i
   else
     rsm_log("more song lists: %s has %d song lists (was %d)", name, now, had);
 done:
-  free(back);
-  free(out);
   free(edited);
   free(json);
   free(data);
@@ -112,14 +73,7 @@ static void tick(void) {
     return;
   }
   static char names[MAX_PROFILES][256];  // listed first: the folder changes as they are written
-  int np = 0;
-  DIR *d = opendir(folder);
-  for (struct dirent *e; d && (e = readdir(d)) && np < MAX_PROFILES;) {
-    size_t len = strlen(e->d_name);
-    if (len > 7 && len < sizeof names[0] && e->d_name[0] != '.' && !strcmp(e->d_name + len - 7, "_PRFLDB"))
-      snprintf(names[np++], sizeof names[0], "%s", e->d_name);
-  }
-  if (d) closedir(d);
+  int np = rsm_profiles_files(folder, names, MAX_PROFILES);
   for (int i = 0; i < np; i++) apply(folder, names[i], (const uint8_t *)(uintptr_t)RC_A(a), want);
 }
 

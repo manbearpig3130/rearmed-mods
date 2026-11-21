@@ -204,5 +204,13 @@ uint8_t *rsm_profiles_encode(const char *json, const uint8_t header[16], const u
 char *rsm_song_lists_edit(const char *json, int want, int *had, int *now);
 // The profiles' names (PlayerName), in the file's order: last used first, as the game lists them; how many
 int rsm_profiles_names(const char *json, char names[][64], int max);
+// The profiles of a save folder (its *_PRFLDB files, in the folder's order), up to max; how many
+int rsm_profiles_files(const char *folder, char names[][256], int max);
+// A profile file of the folder: malloc'ed, its size in *n, or NULL
+uint8_t *rsm_profile_read(const char *folder, const char *name, size_t *n);
+// A profile's edited JSON written over it as the game writes one, with the header of `was` (the file as it was read),
+// only once the new file decodes to the JSON, and to a new file renamed over the profile; 1 if it was written
+int rsm_profile_write(const char *folder, const char *name, const uint8_t *was, const char *json,
+                      const uint8_t key[32]);
 
 #endif
