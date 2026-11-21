@@ -1,6 +1,6 @@
 // The player's profiles: where the game saves them, and their names, for ProfileToLoad (mod_autoload.c) and the
 // profile backups (mod_profile_backups.c); and a profile edited and written back, for More Song Lists
-// (mod_song_lists.c).
+// (mod_song_lists.c) and Skip Tuner Warning (mod_skip_tuner_warning.c).
 //
 // The save folder is Steam Cloud's: <account>/221680/remote, with one <id>_PRFLDB per profile and LocalProfiles.json,
 // their list. RS Re-ARMed's Steam layer keeps it in the edition's steam folder (../steam from the game folder, or
@@ -315,6 +315,56 @@ char *rsm_song_lists_edit(const char *json, int want, int *had, int *now) {
   memcpy(out + from, json + to, len - to + 1);
   *now = keep;
   return out;
+}
+
+// ------------------------------------------------------------------------------------------------
+// A profile's option: a member of its Options, an object of the game's settings (Options.<name>)
+// ------------------------------------------------------------------------------------------------
+// json with [from, to) replaced by `with`: malloc'ed
+static char *splice(const char *json, const char *from, const char *to, const char *with) {
+  size_t len = strlen(json), at = (size_t)(from - json), cut = (size_t)(to - from), add = strlen(with);
+  char *out = malloc(len - cut + add + 1);
+  if (!out) return NULL;
+  memcpy(out, json, at);
+  memcpy(out + at, with, add);
+  memcpy(out + at + add, to, len - at - cut + 1);
+  return out;
+}
+
+char *rsm_profile_option_edit(const char *json, const char *name, int on, int *was) {
+  *was = -2;
+  const char *open = member(json, "Options");
+  if (!open || *open != '{') return NULL;
+  size_t kn = strlen(name);
+  // the option's key, value and the value's end; the end of the member before it, and the key after it
+  const char *key = NULL, *value = NULL, *end = NULL, *before = NULL, *next = NULL, *last = NULL, *p;
+  for (p = skip_ws(open + 1); *p == '"';) {
+    const char *k = p, *kend = skip_string(p);
+    if (!kend) return NULL;
+    p = skip_ws(kend);
+    if (*p != ':') return NULL;
+    const char *v = skip_ws(p + 1), *vend = skip_value(v);
+    if (!vend) return NULL;
+    if (key && !next) next = k;
+    if (!key && (size_t)(kend - k - 2) == kn && !memcmp(k + 1, name, kn)) {
+      key = k, value = v, end = vend, before = last;
+    }
+    last = vend;
+    p = skip_ws(vend);
+    if (*p != ',') break;
+    p = skip_ws(p + 1);
+  }
+  if (*p != '}') return NULL;  // not JSON
+  *was = !key ? -1 : end - value == 4 && !memcmp(value, "true", 4);
+  if (on) {
+    if (*was == 1) return NULL;
+    if (key) return splice(json, value, end, "true");
+    char add[300];  // the first member, as the game writes one
+    snprintf(add, sizeof add, "\n\"%s\" : true%s", name, last ? "," : "");
+    return splice(json, open + 1, open + 1, add);
+  }
+  if (!key) return NULL;
+  return next ? splice(json, key, next, "") : before ? splice(json, before, end, "") : splice(json, open + 1, end, "");
 }
 
 // A JSON string at p (after its opening quote) into out; the end of it, or NULL

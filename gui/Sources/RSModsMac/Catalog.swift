@@ -144,6 +144,8 @@ enum Catalog {
         ModToggle(label: "Pitch Shifter", key: "PitchShifter",
                   help: "The guitar a few semitones lower before the game hears it: a song in E flat on a guitar in E, without retuning. Notes, tuner and tones follow.",
                   note: "In Learn & Play it needs the RS Re-ARMed after 1.17.1"),
+        ModToggle(label: "Skip Tuner Warning", key: "SkipTunerWarning",
+                  help: "Skipping the tuner goes straight on to the song, without \"Are you sure you want to continue without tuning?\" From the game's next start."),
         ModToggle(label: "Discord Rich Presence", key: "DiscordRichPresence",
                   help: "Discord shows that you play RS Re-ARMed, and the song, its artist and the game mode while you play one. Needs the Discord app running on this Mac."),
         ModToggle(label: "Seven-String Guitar", key: "SevenString",
@@ -178,7 +180,7 @@ enum Catalog {
             "CustomTunings",
         ]),
         ModCategory(name: "Profiles & Menus", icon: "person.crop.circle", keys: [
-            "ForceProfileLoad", "BackupProfile", "GuitarSpeak", "DiscordRichPresence",
+            "ForceProfileLoad", "BackupProfile", "GuitarSpeak", "SkipTunerWarning", "DiscordRichPresence",
         ]),
         ModCategory(name: "Seven-String", icon: "7.circle", keys: ["SevenString", "PlainPackages"]),
     ]
@@ -322,7 +324,7 @@ enum Catalog {
             "ExtendedRange": "off", "ExtendedRangeDropTuning": "off", "ExtendedRangeFixBassTuning": "off",
             "ShowCurrentNoteOnScreen": "off", "NashvilleNumbers": "off", "GuitarSpeak": "off", "PreventMidSongPause": "off", "FixBrokenTones": "off",
             "DisplayCurrentAccuracy": "off", "CustomSongListTitles": "off", "CustomTunings": "off", "DefaultTones": "off",
-            "MoreSongLists": "off", "SevenString": "off", "PlainPackages": "off",
+            "MoreSongLists": "off", "SkipTunerWarning": "off", "SevenString": "off", "PlainPackages": "off",
         ],
         Section.sevenString: [
             "string6_N": "", "string6_CB": "", "ExtendedRangeColor": "on", "ChordWideMisses": "2", "TuningNames": "on",

@@ -483,6 +483,15 @@ What each mod does, its settings, and how it differs from RSMods on Windows.
     a Learn & Play run a test tone written into the input came out of the game's note detection two semitones lower
     with the shift at -2.
 
+* **Skip Tuner Warning** (not in RSMods)
+  * Skipping the tuner goes straight on to the song, without the game's "Are you sure you want to continue without
+    tuning?". For a guitar tuned another way: a pedal, or a tuner of your own. From the game's next start.
+  * `SkipTunerWarning`
+  * The game has the switch itself, the profile option `DontShowSkipTunerWarning`, which the tuner reads when you skip
+    it, but nothing in the game sets it. As More Song Lists does, when the game starts, before it reads a profile, the
+    library sets it in every profile of the save folder in use, written back as the game writes one, and the game
+    keeps it. Turned off, it is taken out again at the next start, and the warning is back.
+
 * **Discord Rich Presence** (not in RSMods)
   * Discord shows "Playing RS Re-ARMed" on your profile, and while you play a song its title, its artist and the game
     mode (Learn a Song, Non-Stop Play, Score Attack), with the time since the song began. In the menus it says so.
@@ -585,7 +594,7 @@ works from what RS Re-ARMed gives mods, and has no address of a game, which is w
 - **The game's files**, where RSMods reads the game's memory: a song's tunings from its archive (Extended Range), the
   profile list from `LocalProfiles.json` (`ProfileToLoad`), both decrypted with the game's own keys, found by name;
   and, where RSMods' app edits a profile, the profiles' song lists (More Song Lists), written back as the game writes
-  them.
+  them; Skip Tuner Warning's option too.
 - **A value in the game's image**, found by what it is: the Non-Stop Play countdown's 10.99 seconds.
 - **The game's archives, given again**: for Custom Tunings and the default tones the library writes its own
   `cache7.7z` and `cache4.7z` (in `rearmed-mods/` in the game folder, in Learn & Play in `Update/`) from the game's, with

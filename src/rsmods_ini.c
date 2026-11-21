@@ -101,6 +101,8 @@ static const char DEFAULT_INI[] =
     "; The game's default tones (slot 1 of the tone stick, and each Guitarcade game's) are your saved tones named in\n"
     "; [Default Tones] (from the next start)\n"
     "DefaultTones = off\n"
+    "; Skipping the tuner goes straight on to the song, without the game's warning (from the next start)\n"
+    "SkipTunerWarning = off\n"
     "; Keep an input device at OverrideInputVolume percent (17 is the game's default). The device: part of its\n"
     "; name as macOS shows it (Audio MIDI Setup), e.g. Rocksmith; empty = the default input. Several devices:\n"
     "; separated by ';', each optionally = its own percent: Rocksmith USB Guitar Adapter; Rocksmith Game (OBS) = 100\n"
@@ -463,6 +465,7 @@ static const struct {
     {"Mod Settings", "NumberOfSongLists", "6"},
     {"Toggle Switches", "CustomTunings", "off"},
     {"Toggle Switches", "DefaultTones", "off"},
+    {"Toggle Switches", "SkipTunerWarning", "off"},
     {"Default Tones", "Rhythm", ""},
     {"Default Tones", "Lead", ""},
     {"Default Tones", "Bass", ""},
