@@ -54,6 +54,9 @@ without the overlay API, which no Linux build is), `mod_pitch_shifter.c` (the de
 
 ## Tried
 
-On Bazzite (x86-64) with the game's own files: the library's tests and this folder's pass; the library loads, its
-hooks and mid points go in, it reads the profiles and writes its backups; a volume key reaches the mod, which reads
-the game's mixer and shows its line of text over the frame. Most mods have not been played with on Linux yet.
+On Bazzite (x86-64) with the game's own files and RS Re-ARMed 1.21.0's Linux build: the library's tests and this
+folder's pass; the library loads, its hooks and mid points go in, it reads the profiles and writes its backups; a
+volume key reaches the mod, which reads the game's mixer and shows its line of text over the frame. With
+Seven-String Guitar and Plain Packages on, their 623 edits are written and 165 mid points hooked, and the game goes
+through the title, the profiles and the main menu into Learn a Song's list. All of that with no window and no one
+playing: no mod has been played with on Linux yet, and no seven-string chart loaded.
