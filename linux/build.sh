@@ -28,6 +28,7 @@ objs=""
 for c in "$here"/src/*.c "$here/pitch/splice_shift.c" "$here"/linux/*.c; do
   o="$out/obj/$(basename "$c" .c).o"
   case $c in
+  */linux/test_*.c) continue ;;  # (test.sh builds and runs them)
   */linux/overlay.c) $CC $text -c "$c" -o "$o" ;;
   *) $CC -c "$c" -o "$o" ;;
   esac
