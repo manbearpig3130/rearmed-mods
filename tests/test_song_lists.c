@@ -147,7 +147,8 @@ int main(void) {
   write_file("../steam/111/221680/remote/CCCC_PRFLDB", "not a profile", 13);
   uint8_t before[1024];
   size_t before_n;
-  memcpy(before, read_all("../steam/111/221680/remote/BBBB_PRFLDB", &before_n), before_n);
+  uint8_t *was = read_all("../steam/111/221680/remote/BBBB_PRFLDB", &before_n);  // (first: its size is the next line's)
+  memcpy(before, was, before_n);
 
   tick();
   char *a = read_profile_json("../steam/111/221680/remote/AAAA_PRFLDB");
