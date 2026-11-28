@@ -20,8 +20,26 @@ fontconfig`) the mods' text shows; without them the library is built to draw non
 are looked for when the first text is drawn, so the mods load on a system without them.
 
 The settings are `RSMods.ini` in the game folder (`~/.local/share/rs-rearmed/game`), written with its defaults at
-the first start. The settings app (`gui/`) is a Mac app: on Linux the file is edited by hand for now. `RS_MODS_LOG=1`
-puts the library's lines in the game's log.
+the first start; the settings app below edits it. `RS_MODS_LOG=1` puts the library's lines in the game's log.
+
+## The settings app
+
+```sh
+linux/gui/rearmed-mods           # the app
+linux/gui/rearmed-mods --menu    # add it to the desktop's applications menu (--no-menu takes it out)
+```
+
+Re-ARMed Mods as the Mac has it (`gui/`), for Linux: the same pages, mods, labels, settings and keys, in a window
+of the desktop's own (Python 3 with GTK 3, which a Linux desktop has; nothing to build). It installs the library
+built here into RS Re-ARMed's mods folder, updates or removes it, and edits `RSMods.ini`: every change is saved at
+once, the file's comments and unknown keys are kept, and a change made elsewhere is read back. A key is recorded by
+its place on the keyboard, which is what RS Re-ARMed gives the game.
+
+`gui/catalog.py` is the Mac app's `Catalog.swift` as Python data, and `test_gui.py` holds every list in it to the
+Swift source, and each mod's settings to `ModSettings.swift`: a mod added to the Mac app and not here fails a test.
+The Mac app's own tests of the settings file, the store, the library and the backups run on the Linux modules too.
+What differs: one edition (no Learn & Play switch); a mod Linux has not got (below) keeps its switch, so that one
+left on in a file from a Mac can be turned off, says so in its row, and shows no settings.
 
 ## What is here
 
@@ -35,6 +53,7 @@ puts the library's lines in the game's log.
 | `overlay.c` | Core Text and ImageIO: a line of text as a bitmap with its shadow (FreeType, the system's font for Helvetica Bold), and a screenshot as a PNG (zlib) |
 | `platform.c` | AppKit's modifier keys (from SDL, which the game's shell is built on), and the three mods below |
 | `test_compat.c` | the test of all of the above |
+| `gui/` | the Mac's settings app (`gui/`, Swift): the same app in Python and GTK |
 
 The shared sources say `#ifdef __APPLE__` where they call AppKit, Core Text, Core Audio or OpenGL themselves:
 `rsmods.c` (the modifier keys), `rsmods_overlay.c` (the text, the screenshot, and the drawing for RS Re-ARMed builds
@@ -50,7 +69,6 @@ without the overlay API, which no Linux build is), `mod_pitch_shifter.c` (the de
   which is its Metal renderer's. The Linux build draws with OpenGL, where the Mac has them off too.
 - **Song Stems** and **Tone Host**: their helpers (`stems/`, `tonehost/`) are Mac programs. Without them the songs
   and the tones play as they are.
-- **The settings app.**
 
 ## Tried
 

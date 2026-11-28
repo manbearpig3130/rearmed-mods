@@ -1,0 +1,28 @@
+#!/bin/sh
+# Re-ARMed Mods for Linux: the mods' installer and settings (app.py beside this). It needs Python 3 with GTK 3
+# (PyGObject), which a Linux desktop has.
+#   rearmed-mods                 the app
+#   rearmed-mods --menu          add it to the desktop's applications menu (--no-menu takes it out)
+here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+entry="${XDG_DATA_HOME:-$HOME/.local/share}/applications/rearmed-mods.desktop"
+case "${1:-}" in
+--menu)
+  mkdir -p "$(dirname "$entry")"
+  cat > "$entry" <<END
+[Desktop Entry]
+Type=Application
+Name=Re-ARMed Mods
+Comment=The mods of RS Re-ARMed: install them, switch them on, set their keys
+Exec="$here/rearmed-mods"
+Icon=$here/../../gui/icon/AppIcon.svg
+Terminal=false
+Categories=Game;Settings;
+StartupWMClass=rearmed-mods
+END
+  echo "added: $entry"
+  exit 0 ;;
+--no-menu)
+  rm -f "$entry" && echo "removed: $entry"
+  exit 0 ;;
+esac
+exec python3 "$here/app.py" "$@"

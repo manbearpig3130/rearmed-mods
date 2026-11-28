@@ -18,6 +18,8 @@ else
   pkg-config --exists freetype2 fontconfig 2>/dev/null && text=$(pkg-config --cflags freetype2 fontconfig)
   $cc -O2 $text "$here/linux/test_compat.c" "$here/linux/overlay.c" "$out/compat.o" -lz -lm -ldl -o "$out/test_compat"
   "$out/test_compat"
+  # the settings app (linux/gui): its lists against the Mac app's sources, and its window where there is a display
+  python3 "$here/linux/gui/test_gui.py"
   # (and the math library, which macOS has in its C library: named before the sources, so kept whether or not
   # anything has asked for it yet)
   cc="$cc $out/compat.o -Wl,--no-as-needed -lm"
