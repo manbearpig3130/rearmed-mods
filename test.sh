@@ -1,13 +1,30 @@
 #!/bin/sh
-# Runs the tests: the library's (tests/, no game needed) and the app's (gui/Tests).
+# Runs the tests: the library's (tests/, no game needed) and the app's (gui/Tests). On Linux: the library's, built
+# with what linux/ has in macOS's place, and that code's own test (linux/test_compat.c); the Mac's alone (Sunlight's
+# colors, Tone Host's settings, the app) are left out.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 out=$here/build/tests
 mkdir -p "$out"
-cc="clang -arch arm64 -g -Wall -Wno-unused-function -I$here/src -I$here/include/rs-rearmed -I$here/tests -DREARMED_MODS_VERSION=\"test\""
+mac=1
+[ "$(uname -s)" = Linux ] && mac=0
+if [ $mac = 1 ]; then
+  cc="clang -arch arm64 -g -Wall -Wno-unused-function -I$here/src -I$here/include/rs-rearmed -I$here/tests -DREARMED_MODS_VERSION=\"test\""
+else
+  # (compat.o with every test: the ones that read a profile or an archive use its cipher)
+  cc="${CC:-cc} -std=gnu11 -g -Wall -Wno-unused-function -Wno-format-truncation -Wno-unknown-pragmas -Wno-builtin-declaration-mismatch -pthread -include $here/linux/compat/rsm_linux.h -I$here/linux/compat -I$here/src -I$here/include/rs-rearmed -I$here/tests -DREARMED_MODS_VERSION=\"test\""
+  $cc -O2 -c "$here/linux/compat.c" -o "$out/compat.o"
+  text=-DRSM_NO_TEXT
+  pkg-config --exists freetype2 fontconfig 2>/dev/null && text=$(pkg-config --cflags freetype2 fontconfig)
+  $cc -O2 $text "$here/linux/test_compat.c" "$here/linux/overlay.c" "$out/compat.o" -lz -lm -ldl -o "$out/test_compat"
+  "$out/test_compat"
+  # (and the math library, which macOS has in its C library: named before the sources, so kept whether or not
+  # anything has asked for it yet)
+  cc="$cc $out/compat.o -Wl,--no-as-needed -lm"
+fi
 
 $cc "$here/tests/test_ini.c" "$here/src/rsmods_ini.c" -o "$out/test_ini"
-$cc "$here/tests/test_sunlight.c" -lobjc -framework CoreFoundation -framework CoreGraphics -o "$out/test_sunlight"
+[ $mac = 0 ] || $cc "$here/tests/test_sunlight.c" -lobjc -framework CoreFoundation -framework CoreGraphics -o "$out/test_sunlight"
 $cc "$here/tests/test_colors.c" -o "$out/test_colors"
 $cc "$here/tests/test_gate.c" -o "$out/test_gate"
 $cc "$here/tests/test_gain.c" -o "$out/test_gain"
@@ -16,8 +33,10 @@ $cc "$here/tests/test_places.c" -o "$out/test_places"
 $cc "$here/tests/test_stems.c" -o "$out/test_stems"
 $cc -O2 -I"$here/pitch" "$here/tests/test_splice_shift.c" "$here/pitch/splice_shift.c" -o "$out/test_splice_shift"
 stems_index="$here/tests/test_stems_index.c $here/src/stems_index.c $here/src/song_info.c $here/src/rsmods_files.c $here/src/rsmods_tuning.c $here/src/seven_native_core.c"
-$cc $stems_index "$here/tests/rc_file.c" -lz -o "$out/test_stems_index"
-$cc -DNO_LAYER $stems_index -lz -o "$out/test_stems_index_plain"
+# (Song Stems' index is not run on Linux: its helper is a Mac program; tests/rc_file.c is RS Re-ARMed's file layer
+# as its Mac release has it; and the test counts on the order a Mac's file system lists a folder in)
+[ $mac = 0 ] || $cc $stems_index "$here/tests/rc_file.c" -lz -o "$out/test_stems_index"
+[ $mac = 0 ] || $cc -DNO_LAYER $stems_index -lz -o "$out/test_stems_index_plain"
 $cc -O1 "$here/tests/test_tuning.c" "$here/src/rsmods_tuning.c" "$here/src/seven_native_core.c" -lz -o "$out/test_tuning"
 $cc "$here/tests/test_pitch_auto.c" "$here/src/rsmods_tuning.c" "$here/src/seven_native_core.c" -lz -o "$out/test_pitch_auto"
 $cc "$here/tests/test_profiles.c" "$here/src/rsmods_profiles.c" -lz -o "$out/test_profiles"
@@ -64,9 +83,9 @@ for n in seven_bass seven_spacing seven_arrangements seven_colours seven_headsto
 "$out/test_places"
 "$out/test_stems"
 "$out/test_splice_shift"
-"$out/test_stems_index"
-"$out/test_stems_index_plain"
-"$out/test_sunlight"
+[ $mac = 0 ] || "$out/test_stems_index"
+[ $mac = 0 ] || "$out/test_stems_index_plain"
+[ $mac = 0 ] || "$out/test_sunlight"
 "$out/test_tuning"
 "$out/test_pitch_auto"
 "$out/test_profiles"
@@ -87,6 +106,7 @@ for n in seven_bass seven_spacing seven_arrangements seven_colours seven_headsto
 "$out/test_seven_chmatch"
 "$out/test_seven_pitch"
 "$out/test_seven_names"
+[ $mac = 1 ] || exit 0
 "$here/tests/test_tonehost_migrate.sh"
 
 cd "$here/gui"

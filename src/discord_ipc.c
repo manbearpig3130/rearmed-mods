@@ -107,9 +107,12 @@ size_t discord_frame(uint8_t *out, size_t n, uint32_t op, const char *json) {
 // ------------------------------------------------------------------------------------------------
 // The connection
 // ------------------------------------------------------------------------------------------------
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0  // macOS says it of the socket instead (SO_NOSIGPIPE, in connect_at)
+#endif
 static int send_all(int fd, const uint8_t *p, size_t n) {
   while (n) {
-    ssize_t w = send(fd, p, n, 0);
+    ssize_t w = send(fd, p, n, MSG_NOSIGNAL);
     if (w < 0 && errno == EINTR) continue;
     if (w <= 0) return 0;
     p += w, n -= (size_t)w;
@@ -166,8 +169,10 @@ static int connect_at(const char *dir, int i) {
     return -1;
   int fd = socket(AF_UNIX, SOCK_STREAM, 0);
   if (fd < 0) return -1;
+#ifdef SO_NOSIGPIPE
   int one = 1;
   setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);  // a Discord that has quit is an error, not a signal
+#endif
   fcntl(fd, F_SETFD, FD_CLOEXEC);
   if (connect(fd, (struct sockaddr *)&addr, sizeof addr)) {
     close(fd);
@@ -179,11 +184,18 @@ static int connect_at(const char *dir, int i) {
 int discord_connect(const char *dir, const char *application_id) {
   char tmp[1024];
   if (!dir) {
+#ifdef __APPLE__
     // the user's temporary folder, whatever TMPDIR the game was started with
     if (!confstr(_CS_DARWIN_USER_TEMP_DIR, tmp, sizeof tmp)) {
       const char *env = getenv("TMPDIR");
       snprintf(tmp, sizeof tmp, "%s", env && *env ? env : "/tmp");
     }
+#else
+    // Linux: the session's runtime folder, where Discord has its sockets
+    const char *env = getenv("XDG_RUNTIME_DIR");
+    if (!env || !*env) env = getenv("TMPDIR");
+    snprintf(tmp, sizeof tmp, "%s", env && *env ? env : "/tmp");
+#endif
     dir = tmp;
   }
   for (const char *c = application_id; *c; c++)

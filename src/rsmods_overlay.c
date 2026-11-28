@@ -7,6 +7,9 @@
 //  - 1.2.0, OpenGL only: rsm_overlay_draw, right after the mods' tick while the game's OpenGL context is still
 //    current (rsp_shell.m drawView), draws them as textured quads with the fixed-function pipeline, the
 //    game's GL state saved and restored around it.
+//
+// On Linux there is the overlay API alone, and the text and the PNG are linux/overlay.c's (FreeType, zlib).
+#ifdef __APPLE__
 #define GL_SILENCE_DEPRECATION
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
@@ -14,9 +17,15 @@
 #include <ImageIO/ImageIO.h>
 #include <OpenGL/gl.h>
 #include <OpenGL/glext.h>
-#include <dlfcn.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#else
+#include <stdint.h>
+typedef unsigned int GLuint;  // (the old builds' texture, which is never made here)
+void *rsm_text_bitmap(const char *text, int px, uint32_t rgba, int *w, int *h);  // linux/overlay.c
+int rsm_png_write(const char *path, const uint8_t *rgba, int w, int h);
+#endif
+#include <dlfcn.h>
 #include <pthread.h>
 #include <math.h>
 #include <stdio.h>
@@ -85,6 +94,10 @@ static void *save_shot(void *arg) {
     memcpy(s->px + (s->h - 1 - y) * row, tmp, row);
   }
   free(tmp);
+#ifndef __APPLE__
+  int ok = rsm_png_write(s->path, s->px, s->w, s->h);
+  rsm_log("screenshot %s: %s", ok ? "saved" : "FAILED", s->path);
+#else
   CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
   CGContextRef g = CGBitmapContextCreate(s->px, s->w, s->h, 8, row, cs, kCGImageAlphaNoneSkipLast);
   CGImageRef im = g ? CGBitmapContextCreateImage(g) : NULL;
@@ -101,6 +114,7 @@ static void *save_shot(void *arg) {
   if (im) CGImageRelease(im);
   if (g) CGContextRelease(g);
   CGColorSpaceRelease(cs);
+#endif
   free(s->px);
   free(s);
   return NULL;
@@ -123,6 +137,11 @@ static void take_screenshot(int W, int H) {
       return;
     }
   } else {
+#ifndef __APPLE__
+    free(s->px);
+    free(s);
+    return;
+#else
     s->bottom_up = 1;
     GLint fb, read_buf, pack_buf;
     glGetIntegerv(GL_FRAMEBUFFER_BINDING_EXT, &fb);
@@ -142,6 +161,7 @@ static void take_screenshot(int W, int H) {
     glBindBuffer(GL_PIXEL_PACK_BUFFER, (GLuint)pack_buf);
     glReadBuffer((GLenum)read_buf);
     glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, (GLuint)fb);
+#endif
   }
   pthread_t t;
   if (pthread_create(&t, NULL, save_shot, s) == 0)
@@ -166,6 +186,20 @@ void rsm_text(const char *text, float x, float y, float size, int align, uint32_
   it->rgba = rgba;
 }
 
+#ifndef __APPLE__
+// The item's text as a bitmap (linux/overlay.c), made an overlay image.
+static int render(cached *e) {
+  int w = 0, h = 0, ok = 0;
+  void *px = g_of ? rsm_text_bitmap(e->text, e->px, e->rgba, &w, &h) : NULL;
+  if (!px) return 0;
+  e->img = g_api.create(g_of, w, h);
+  ok = e->img && g_api.update(g_of, e->img, px, w * 4) == 0;
+  e->w = w;
+  e->h = h;
+  free(px);
+  return ok;
+}
+#else
 // The window's size in pixels: [[NSOpenGLContext currentContext] view], its bounds in backing pixels.
 static int window_size(int *w, int *h) {
   Class ctxc = objc_getClass("NSOpenGLContext");
@@ -250,12 +284,15 @@ static int render(cached *e) {
   CFRelease(str);
   return ok;
 }
+#endif  // __APPLE__
 
 static int live(const cached *e) { return e->tex || e->img; }
 
 static void release(cached *e) {
   if (e->img) g_api.destroy(g_of, e->img);
+#ifdef __APPLE__
   if (e->tex) glDeleteTextures(1, &e->tex);
+#endif
   memset(e, 0, sizeof *e);
 }
 
@@ -347,6 +384,7 @@ static int use_api(void) {
 
 void rsm_overlay_draw(void) {
   if (use_api()) return;  // overlay_cb draws, later in this frame
+#ifdef __APPLE__
   int n = frame_start();
   int W, H;
   if ((!n && !*g_shot_path) || !window_size(&W, &H)) return;
@@ -452,4 +490,5 @@ void rsm_overlay_draw(void) {
     take_screenshot(W, H);
     *g_shot_path = 0;
   }
+#endif  // __APPLE__
 }

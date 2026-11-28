@@ -2,8 +2,10 @@
 #include <CommonCrypto/CommonDigest.h>
 #include <dlfcn.h>
 #include <fcntl.h>
+#ifdef __APPLE__
 #include <objc/message.h>
 #include <objc/runtime.h>
+#endif
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -294,6 +296,7 @@ double rsm_now(void) {
   return t.tv_sec + t.tv_nsec * 1e-9;
 }
 
+#ifdef __APPLE__  // (Linux: linux/platform.c)
 // Modifier keys, from AppKit (+[NSEvent modifierFlags])
 static unsigned long modifier_flags(void) {
   static Class cls;
@@ -306,6 +309,7 @@ static unsigned long modifier_flags(void) {
 }
 int rsm_ctrl_down(void) { return (modifier_flags() & (1ul << 18)) != 0; }
 int rsm_shift_down(void) { return (modifier_flags() & (1ul << 17)) != 0; }
+#endif
 
 // ------------------------------------------------------------------------------------------------
 // Per frame and per key

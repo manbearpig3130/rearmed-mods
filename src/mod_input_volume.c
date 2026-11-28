@@ -4,6 +4,7 @@
 // names (either may contain the other, ignoring case: Windows calls the cable "Microphone (Rocksmith USB Guitar
 // Adapter)"); empty means the default input device. Beyond RSMods: several devices, separated by ';', each
 // optionally with its own percent: "Rocksmith USB Guitar Adapter; Rocksmith Game (OBS) = 100".
+#ifdef __APPLE__  // (Linux: linux/platform.c says the mod is not there yet)
 #include <CoreAudio/CoreAudio.h>
 #include <ctype.h>
 #include <stdlib.h>
@@ -115,3 +116,4 @@ static void tick(void) {
 }
 
 const rsm_mod rsm_mod_input_volume = {"input_volume", tick, NULL, NULL, NULL};
+#endif  // __APPLE__

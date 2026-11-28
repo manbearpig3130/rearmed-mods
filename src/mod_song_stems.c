@@ -216,7 +216,9 @@ static void heartbeat(void) {
       start_helper();
       return;
     }
+#ifdef F_SETNOSIGPIPE  // (macOS's; the helper is a Mac program)
     fcntl(g_fd, F_SETNOSIGPIPE, 1);  // a helper that ends doesn't take the game with it
+#endif
     g_starts = 0;
     g_budget_sent = -1;
     pthread_mutex_lock(&g_cmd_lock);

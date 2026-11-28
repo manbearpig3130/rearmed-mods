@@ -11,6 +11,7 @@
 // of the frame before it. CIColorCube would take its table in linear light, where near black has hardly a grid point;
 // CIColorCubeWithColorSpace with sRGB takes it in the values the game writes (measured: a grey ramp through a square
 // root comes back within 1 of 255). AppKit is the main thread's, and the mods' tick is not on it.
+#ifdef __APPLE__  // (Linux: linux/platform.c says the mod is not there yet)
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <dispatch/dispatch.h>
@@ -211,3 +212,4 @@ static void key(const rsm_key_event *e) {
 }
 
 const rsm_mod rsm_mod_sunlight = {"sunlight", tick, key, NULL, NULL};
+#endif  // __APPLE__

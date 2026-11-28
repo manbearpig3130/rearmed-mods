@@ -140,12 +140,17 @@ static int before_io(rc_ctx *c, void *user) {
 
 // The rate a device runs at; 48 kHz, the game's own, for one the system doesn't know by that name
 static double rate_of(uint32_t dev) {
+#ifdef __APPLE__
   AudioObjectPropertyAddress a = {kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal,
                                   kAudioObjectPropertyElementMain};
   Float64 rate = 0;
   UInt32 size = sizeof rate;
   if (!dev || AudioObjectGetPropertyData(dev, &a, 0, NULL, &size, &rate) || rate < 8000 || rate > 192000) return 48000;
   return rate;
+#else
+  (void)dev;
+  return 48000;  // Linux: the game's inputs are streams at its own rate, whatever the device runs at
+#endif
 }
 
 // Shifters for the channels that have been seen and have none, and every shifter told the shift

@@ -6,6 +6,7 @@
 // RS Re-ARMed's window: a titled window, or in full screen a borderless one the size of the screen (rsp_shell.m,
 // goFullScreen). A window goes with its top left corner to the point; a full screen one fills the screen the point is on.
 // AppKit wants the main thread: the move is sent there.
+#ifdef __APPLE__  // (Linux: linux/platform.c says the mod is not there yet)
 #include <dispatch/dispatch.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
@@ -91,3 +92,4 @@ static void tick(void) {
 }
 
 const rsm_mod rsm_mod_secondary_monitor = {"secondary_monitor", tick, NULL, NULL, NULL};
+#endif  // __APPLE__
