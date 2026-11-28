@@ -168,16 +168,32 @@ static uint8_t *guest_buffer(size_t n) {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wc23-extensions"
 static const uint8_t PKG_GUITAR_GZ[] = {
+#if defined(__has_embed)
 #embed "../data/rs7string/headstock/rsxr_headstock.bin.gz"
+#else  // (linux/build.sh: the file as a list of its bytes, for a compiler without #embed)
+#include "embed/rsxr_headstock.bin.gz.inc"
+#endif
 };
 static const uint8_t PKG_GUITAR_LH_GZ[] = {
+#if defined(__has_embed)
 #embed "../data/rs7string/headstock/rsxr_headstock_lh.bin.gz"
+#else  // (linux/build.sh: the file as a list of its bytes, for a compiler without #embed)
+#include "embed/rsxr_headstock_lh.bin.gz.inc"
+#endif
 };
 static const uint8_t PKG_BASS_GZ[] = {
+#if defined(__has_embed)
 #embed "../data/rs7string/headstock/rsxr_headstock_bass.bin.gz"
+#else  // (linux/build.sh: the file as a list of its bytes, for a compiler without #embed)
+#include "embed/rsxr_headstock_bass.bin.gz.inc"
+#endif
 };
 static const uint8_t PKG_BASS_LH_GZ[] = {
+#if defined(__has_embed)
 #embed "../data/rs7string/headstock/rsxr_headstock_bass_lh.bin.gz"
+#else  // (linux/build.sh: the file as a list of its bytes, for a compiler without #embed)
+#include "embed/rsxr_headstock_bass_lh.bin.gz.inc"
+#endif
 };
 #pragma clang diagnostic pop
 

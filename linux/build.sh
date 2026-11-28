@@ -24,6 +24,16 @@ else
   echo "no FreeType and fontconfig headers here: this build draws no text" >&2
 fi
 CC="${CC:-cc} -std=gnu11 -O2 -g -fPIC -Wall -Wno-unused-function -Wno-format-truncation -Wno-unknown-pragmas -Wno-builtin-declaration-mismatch -ffp-contract=off -fno-strict-aliasing -pthread -include $here/linux/compat/rsm_linux.h -I$here/linux/compat -I$here/src -I$here/pitch -I$here/include/rs-rearmed -DREARMED_MODS_VERSION=\"$version\""
+# A compiler without #embed (gcc before 15, as on an older system's base): each file the sources embed is written
+# out as a list of its bytes (build/linux/embed/<name>.inc), which they include in its place.
+if ! printf '#if !defined(__has_embed)\n#error no embed\n#endif\n' | ${CC%% *} -x c -E - >/dev/null 2>&1; then
+  mkdir -p "$out/embed"
+  grep -ho '#embed "[^"]*"' "$here"/src/*.c | sed 's/^#embed "\(.*\)"$/\1/' | sort -u | while read -r rel; do
+    od -An -v -tu1 "$here/src/$rel" | tr -s ' \n' ',,' | sed -e 's/^,//' -e 's/,$//' > "$out/embed/$(basename "$rel").inc"
+  done
+  CC="$CC -I$out"
+  echo "this compiler has no #embed: the embedded files are written out in $out/embed" >&2
+fi
 objs=""
 for c in "$here"/src/*.c "$here/pitch/splice_shift.c" "$here"/linux/*.c; do
   o="$out/obj/$(basename "$c" .c).o"

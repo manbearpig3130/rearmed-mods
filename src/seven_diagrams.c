@@ -377,8 +377,16 @@ static const uint8_t RECIPE_GE_GAME[] = {
 #else
 #error "data/rs7string/chord-diagrams/*.rs7da are missing"
 #endif
-#else
-#error "this compiler has no #embed"
+#else  // a compiler without #embed (gcc before 15): linux/build.sh writes each file out as a list of its bytes
+static const uint8_t RECIPE_COMMONLIB[] = {
+#include "embed/commonlib.rs7da.inc"
+};
+static const uint8_t RECIPE_CONTENTPANEL[] = {
+#include "embed/contentpanel.rs7da.inc"
+};
+static const uint8_t RECIPE_GE_GAME[] = {
+#include "embed/ge_game.rs7da.inc"
+};
 #endif
 #pragma clang diagnostic pop
 
