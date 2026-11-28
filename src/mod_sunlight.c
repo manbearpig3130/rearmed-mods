@@ -11,13 +11,21 @@
 // of the frame before it. CIColorCube would take its table in linear light, where near black has hardly a grid point;
 // CIColorCubeWithColorSpace with sRGB takes it in the values the game writes (measured: a grey ramp through a square
 // root comes back within 1 of 255). AppKit is the main thread's, and the mods' tick is not on it.
-#ifdef __APPLE__  // (Linux: linux/platform.c says the mod is not there yet)
+//
+// On Linux RS Re-ARMed's shell grades the shown frame itself, after the game and the overlay (its
+// linux/src/picture_grade.c: rs_picture_grade, found by name in the program), from the same cube in the same values
+// and layout, so the picture is the Mac's. A program without it leaves the picture alone, with one line in the log.
+#ifdef __APPLE__
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <dispatch/dispatch.h>
-#include <math.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#else
+#include <dlfcn.h>
+#include <stdint.h>
+#endif
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -69,6 +77,7 @@ static void sunlight_grade(int grade, const float in[3], float out[3]) {
   }
 }
 
+#ifdef __APPLE__
 // ------------------------------------------------------------------------------------------------
 // The filter on the window's layer (main thread)
 // ------------------------------------------------------------------------------------------------
@@ -176,6 +185,40 @@ static void apply_on_main(void *ctx) {
   rsm_log("sunlight: %s", MODE_NAMES[grade]);
 }
 
+static void show_grade(int grade) { dispatch_async_f(dispatch_get_main_queue(), (void *)(intptr_t)grade, apply_on_main); }
+
+#else
+// ------------------------------------------------------------------------------------------------
+// The shell's grade of the shown frame (Linux)
+// ------------------------------------------------------------------------------------------------
+static void show_grade(int grade) {
+  static int (*grade_frame)(const float *cube, int size);
+  static int looked, applied;
+  static float *cubes[NGRADES];
+  if (!looked++) {
+    grade_frame = (int (*)(const float *, int))dlsym(RTLD_DEFAULT, "rs_picture_grade");
+    if (!grade_frame) rsm_log("sunlight: this RS Re-ARMed cannot grade its picture (no rs_picture_grade): it stays as it is");
+  }
+  if (!grade_frame || grade == applied) return;
+  if (grade && !cubes[grade]) {
+    float *cube = malloc((size_t)CUBE * CUBE * CUBE * 4 * sizeof(float)), *p = cube;
+    for (int b = 0; cube && b < CUBE; b++)
+      for (int g = 0; g < CUBE; g++)
+        for (int r = 0; r < CUBE; r++, p += 4) {
+          const float in[3] = {(float)r / (CUBE - 1), (float)g / (CUBE - 1), (float)b / (CUBE - 1)};
+          sunlight_grade(grade, in, p);
+          p[3] = 1.f;
+        }
+    cubes[grade] = cube;
+  }
+  if (grade && !cubes[grade]) return;
+  if (grade_frame(grade ? cubes[grade] : NULL, CUBE) == 0) {
+    applied = grade;
+    rsm_log("sunlight: %s", MODE_NAMES[grade]);
+  }
+}
+#endif
+
 // ------------------------------------------------------------------------------------------------
 // The mod
 // ------------------------------------------------------------------------------------------------
@@ -193,7 +236,7 @@ static void tick(void) {
   if (grade != g_shown_grade || (grade && now >= g_next_check)) {
     g_shown_grade = grade;
     g_next_check = now + CHECK_SECONDS;
-    dispatch_async_f(dispatch_get_main_queue(), (void *)(intptr_t)grade, apply_on_main);
+    show_grade(grade);
   }
   if (g_on && now - g_changed < SHOW_SECONDS) {
     char txt[48];
@@ -212,4 +255,3 @@ static void key(const rsm_key_event *e) {
 }
 
 const rsm_mod rsm_mod_sunlight = {"sunlight", tick, key, NULL, NULL};
-#endif  // __APPLE__

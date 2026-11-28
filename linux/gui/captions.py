@@ -43,6 +43,16 @@ SEVEN_STRING = ("For 7- and 8-string charts, such as DotCharter's, and 5- and 6-
 KEYBINDINGS_AUDIO = ("Each volume key raises its channel; Control + the key lowers it. Hold the mixer key to see every "
                      "channel.")
 
+INPUT_VOLUME = ("17% is the game's default. The device can be part of its name, e.g. Rocksmith. Several devices: separate "
+                "them with ;, each optionally with its own percent (Rocksmith; OBS = 100).")
+# (The Mac's ends "Needs the Metal renderer.": Linux's shell grades the picture itself.)
+SUNLIGHT = "The sunlight key goes through these in the game. In a song the venue goes too."
+
 # Every one of the Mac's
 MACS = (CAMERA, NASHVILLE, EXTENDED_RANGE, PROFILE_LOAD, PITCH_AUTO, PITCH, BACKUPS, GUITAR_SPEAK, MORE_SONG_LISTS,
-        SONG_LIST_TITLES, TUNINGS, TONES_NONE, TONES, SEVEN_STRING)
+        SONG_LIST_TITLES, TUNINGS, TONES_NONE, TONES, SEVEN_STRING, INPUT_VOLUME, SUNLIGHT)
+
+# Linux's own
+SECONDARY_MONITOR = ("The screen's top left corner, from the top left of the main screen, in the desktop's pixels. When the "
+                     "game starts, full screen goes to that screen. A window moves there too on X11; on Wayland the desktop "
+                     "places windows itself.")

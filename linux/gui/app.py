@@ -82,6 +82,51 @@ def hbox(*children, spacing=8):
     return b
 
 
+def screens():
+    """The desktop's screens as (name, (left, top)): each one's top left corner from the main screen's, as RSMods'
+    SecondaryMonitorX/YPosition have it (the Mac app's Screens.topLeft). GDK's main screen, or its first."""
+    display = Gdk.Display.get_default()
+    if display is None:
+        return []
+    monitors = [display.get_monitor(i) for i in range(display.get_n_monitors())]
+    main = display.get_primary_monitor() or (monitors[0] if monitors else None)
+    if main is None:
+        return []
+    m = main.get_geometry()
+    out = []
+    for i, mon in enumerate(monitors):
+        g = mon.get_geometry()
+        name = " ".join(x for x in (mon.get_manufacturer(), mon.get_model()) if x) or "Screen %d" % (i + 1)
+        out.append(("%s (%d x %d)" % (name, g.width, g.height), (g.x - m.x, g.y - m.y)))
+    return out
+
+
+def input_names(cards="/proc/asound/cards"):
+    """The names the game gives this computer's inputs, as far as they can be told without it: each sound card that
+    records, by the name its driver gives (RS Re-ARMed's Linux build names an input after its card, and an interface's
+    channels "<card> channel 1" and on, which the card's name is part of)."""
+    names = []
+    try:
+        with open(cards, encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return names
+    for line in lines:
+        head = line.split("]:", 1)
+        if len(head) != 2 or not head[0].strip().split("[")[0].strip().isdigit():
+            continue
+        number = head[0].strip().split("[")[0].strip()
+        name = head[1].split(" - ", 1)[-1].strip()
+        folder = os.path.join(os.path.dirname(cards), "card" + number)
+        try:
+            records = any(e.startswith("pcm") and e.endswith("c") for e in os.listdir(folder))
+        except OSError:
+            records = True  # (no folder to look in: listed all the same)
+        if name and records and name not in names:
+            names.append(name)
+    return names
+
+
 def spacer():
     b = Gtk.Box()
     b.set_hexpand(True)
@@ -737,6 +782,30 @@ class App(Gtk.Window):
                                                              ("full", "Full, as their notes name them: ♭VII5, V9, Vsus2, Imaj7")]),
                 caption(captions.NASHVILLE)]
 
+    def settings_Sunlight(self):
+        return [self.when_picker("SunlightMode", [("0", "Off"),
+                                                  ("1", "Bright: lifts the picture, every color at one luminance"),
+                                                  ("2", "Daylight: in a song, a white highway with dark notes")],
+                                 catalog.SETTINGS),
+                caption(captions.SUNLIGHT)]
+
+    def settings_SecondaryMonitor(self):
+        def chosen(_, corner):
+            self.store.set(catalog.SETTINGS, "SecondaryMonitorXPosition", str(corner[0]))
+            self.store.set(catalog.SETTINGS, "SecondaryMonitorYPosition", str(corner[1]))
+            GLib.idle_add(self.rebuild, "SecondaryMonitor")
+        menu = Gtk.Menu()
+        for name, corner in screens():
+            item = Gtk.MenuItem(label=name)
+            item.connect("activate", chosen, corner)
+            menu.append(item)
+        menu.show_all()
+        choose = Gtk.MenuButton(label="Choose Screen", popup=menu)
+        return [hbox(choose, spacer()),
+                self.number_field("Left", "SecondaryMonitorXPosition", -20000, 20000, unit="pixels"),
+                self.number_field("Top", "SecondaryMonitorYPosition", -20000, 20000, unit="pixels"),
+                caption(captions.SECONDARY_MONITOR)]
+
     def settings_ExtendedRange(self):
         return [self.picker("Lowest string at or below", catalog.SETTINGS, "ExtendedRangeModeAt", catalog.EXTENDED_RANGE_TUNINGS),
                 self.picker("Colors", catalog.TOGGLES, "CustomStringColors", [("0", "The game's colorblind colors"), ("1", "ZZ's colors"),
@@ -768,6 +837,32 @@ class App(Gtk.Window):
 
     def settings_RRSpeedAboveOneHundred(self):
         return [self.number_field("Each press changes the speed by", "RRSpeedInterval", 1, 100, unit="%")]
+
+    def settings_OverrideInputVolumeEnabled(self):
+        t = catalog.TOGGLES
+        device = self.entry(t, "OverrideInputVolumeDevice", "Default input")
+
+        def chosen(_, name):
+            device.set_text(name)  # (its own "changed" stores it)
+        menu = Gtk.Menu()
+        for name in input_names():
+            item = Gtk.MenuItem(label=name)
+            item.connect("activate", chosen, name)
+            menu.append(item)
+        if input_names():
+            menu.append(Gtk.SeparatorMenuItem())
+        default = Gtk.MenuItem(label="Default input")
+        default.connect("activate", chosen, "")
+        menu.append(default)
+        menu.show_all()
+        choose = Gtk.MenuButton(label="Choose", popup=menu)
+        row = Gtk.Box(spacing=8)
+        row.pack_start(label("Device"), False, False, 0)
+        row.pack_start(device, True, True, 0)
+        row.pack_start(choose, False, False, 0)
+        volume = self.slider("Volume", 0, 100, 1, lambda: self.store.number("OverrideInputVolume"),
+                             lambda v: self.store.set_number("OverrideInputVolume", v), lambda v: "%d%%" % v)
+        return [row, volume, caption(captions.INPUT_VOLUME)]
 
     def settings_VolumeControl(self):
         return [self.number_field("Each press changes the volume by", "VolumeControlInterval", 1, 100, unit="%")]

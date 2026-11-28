@@ -380,3 +380,67 @@ int copyfile(const char *from, const char *to, copyfile_state_t state, copyfile_
   }
   return 0;
 }
+
+// ------------------------------------------------------------------------------------------------
+// Core Audio's calls on devices (compat/CoreAudio/CoreAudio.h): RS Re-ARMed's own layer, found in the program
+// ------------------------------------------------------------------------------------------------
+#include <CoreAudio/CoreAudio.h>
+#include <dlfcn.h>
+
+enum { kAudioHardwareUnspecifiedError = RSM_FOURCC('w', 'h', 'a', 't') };
+
+// The layer's function NAME, or NULL (told once) where the program has not got it
+static void *layer(const char *name) {
+  static int told;
+  void *f = dlsym(RTLD_DEFAULT, name);
+  if (!f && !told) {
+    told = 1;
+    fprintf(stderr, "[rearmed-mods] no %s in this RS Re-ARMed: the mods see no audio devices\n", name);
+  }
+  return f;
+}
+// (DECL declares f: the function's pointer, as `int (*f)(int)`)
+#define LAYER(DECL, name) \
+  static DECL;            \
+  if (!f) f = (__typeof__(f))layer(name)
+
+OSStatus AudioObjectGetPropertyData(AudioObjectID obj, const AudioObjectPropertyAddress *a, UInt32 qsize,
+                                    const void *q, UInt32 *size, void *out) {
+  LAYER(OSStatus (*f)(AudioObjectID, const AudioObjectPropertyAddress *, UInt32, const void *, UInt32 *, void *),
+        "dw_AudioObjectGetPropertyData");
+  return f ? f(obj, a, qsize, q, size, out) : kAudioHardwareUnspecifiedError;
+}
+
+OSStatus AudioObjectGetPropertyDataSize(AudioObjectID obj, const AudioObjectPropertyAddress *a, UInt32 qsize,
+                                        const void *q, UInt32 *size) {
+  LAYER(OSStatus (*f)(AudioObjectID, const AudioObjectPropertyAddress *, UInt32, const void *, UInt32 *),
+        "dw_AudioObjectGetPropertyDataSize");
+  return f ? f(obj, a, qsize, q, size) : kAudioHardwareUnspecifiedError;
+}
+
+OSStatus AudioObjectSetPropertyData(AudioObjectID obj, const AudioObjectPropertyAddress *a, UInt32 qsize,
+                                    const void *q, UInt32 size, const void *in) {
+  LAYER(OSStatus (*f)(AudioObjectID, const AudioObjectPropertyAddress *, UInt32, const void *, UInt32, const void *),
+        "dw_AudioObjectSetPropertyData");
+  return f ? f(obj, a, qsize, q, size, in) : kAudioHardwareUnspecifiedError;
+}
+
+Boolean AudioObjectHasProperty(AudioObjectID obj, const AudioObjectPropertyAddress *a) {
+  LAYER(Boolean (*f)(AudioObjectID, const AudioObjectPropertyAddress *), "dw_AudioObjectHasProperty");
+  return f ? f(obj, a) : 0;
+}
+
+OSStatus AudioObjectIsPropertySettable(AudioObjectID obj, const AudioObjectPropertyAddress *a, Boolean *settable) {
+  *settable = AudioObjectHasProperty(obj, a);
+  return 0;
+}
+
+Boolean CFStringGetCString(CFStringRef s, char *buffer, CFIndex size, CFStringEncoding encoding) {
+  LAYER(Boolean (*f)(CFStringRef, char *, CFIndex, CFStringEncoding), "dw_CFStringGetCString");
+  return f ? f(s, buffer, size, encoding) : 0;
+}
+
+void CFRelease(const void *object) {
+  LAYER(void (*f)(const void *), "dw_CFRelease");
+  if (f && object) f(object);
+}

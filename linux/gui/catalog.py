@@ -657,9 +657,6 @@ def spacing_slider(text):
 METAL = "Not on Linux: it needs RS Re-ARMed's Metal renderer, which is the Mac's."
 MAC_HELPER = "Not on Linux: its helper is a Mac program."
 NOT_ON_LINUX = {
-    "Sunlight": "Not on Linux yet.",
-    "SecondaryMonitor": "Not on Linux yet.",
-    "OverrideInputVolumeEnabled": "Not on Linux yet.",
     "SeparateNoteColors": METAL,
     "CustomHighwayColors": METAL,
     "RainbowNotes": METAL,
