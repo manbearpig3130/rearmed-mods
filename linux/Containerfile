@@ -1,0 +1,10 @@
+# The system the packaged Linux edition is built on (linux/container-build.sh): an old one, so that the library and
+# the AppImage run on it and on everything newer. A program asks for the C library it was built with or a newer one;
+# Ubuntu 22.04 has glibc 2.35, which Ubuntu 22.04, Debian 12, Fedora 36, SteamOS 3 and their successors have or
+# pass, as RS Re-ARMed's Linux build asks. With FreeType's and fontconfig's headers, so that the mods' text shows (the
+# library loads the two as it runs: a desktop has them).
+FROM docker.io/library/ubuntu:22.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential pkg-config python3 curl ca-certificates file zlib1g-dev libfreetype6-dev libfontconfig1-dev \
+    && rm -rf /var/lib/apt/lists/*

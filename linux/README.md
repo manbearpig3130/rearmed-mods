@@ -35,6 +35,24 @@ built here into RS Re-ARMed's mods folder, updates or removes it, and edits `RSM
 once, the file's comments and unknown keys are kept, and a change made elsewhere is read back. A key is recorded by
 its place on the keyboard, which is what RS Re-ARMed gives the game.
 
+## As an AppImage
+
+```sh
+linux/container-build.sh         # build/linux/Re-ARMed_Mods-<version>-x86_64.AppImage, in a container (podman or docker)
+linux/appimage.sh                # the same from this system's build (after linux/build.sh)
+```
+
+The packaged Linux edition, as the Mac has Re-ARMed Mods as an app: one file that opens the settings app above and
+carries the library it installs. `container-build.sh` builds both in a container of Ubuntu 22.04 (`Containerfile`,
+with FreeType's and fontconfig's headers), so the library and the AppImage run on any system with glibc 2.35 or
+newer, as RS Re-ARMed's own AppImage does; `appimage.sh` fetches appimagetool and its runtime once, each a fixed
+release checked against its SHA-256. It uses the system's Python 3 with GTK 3, and FUSE to mount itself (or
+`--appimage-extract-and-run` without).
+
+From the AppImage, `--menu` keeps a copy of it in `~/.local/share/rearmed-mods/` and the menu's entry starts that,
+so the download can go; an AppImage opened later while the menu has the app becomes that copy, so the menu starts
+the newest one opened. `--no-menu` takes out both.
+
 `gui/catalog.py` is the Mac app's `Catalog.swift` as Python data, and `test_gui.py` holds every list in it to the
 Swift source, and each mod's settings to `ModSettings.swift`: a mod added to the Mac app and not here fails a test.
 The Mac app's own tests of the settings file, the store, the library and the backups run on the Linux modules too.
