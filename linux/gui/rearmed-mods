@@ -3,18 +3,42 @@
 # (PyGObject), which a Linux desktop has.
 #   rearmed-mods                 the app
 #   rearmed-mods --menu          add it to the desktop's applications menu (--no-menu takes it out)
+#
+# From the AppImage (linux/appimage.sh; APPIMAGE names its file), the menu's entry starts a copy of it kept in the data
+# folder, so the download can be moved or deleted, and an AppImage opened later while the menu has the app becomes
+# that copy: the menu starts the newest one opened.
 here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
-entry="${XDG_DATA_HOME:-$HOME/.local/share}/applications/rearmed-mods.desktop"
+data="${XDG_DATA_HOME:-$HOME/.local/share}"
+entry="$data/applications/rearmed-mods.desktop"
+kept="$data/rearmed-mods/Re-ARMed_Mods.AppImage"
+icon="$here/../../gui/icon/AppIcon.svg"
+
+# The AppImage this is, copied to $kept (unless it is that copy), with the icon where the desktop finds it by name.
+# 1 when this is no AppImage.
+keep() {
+  [ -n "${APPIMAGE:-}" ] && [ -f "$APPIMAGE" ] || return 1
+  mkdir -p "$(dirname "$kept")" "$data/icons/hicolor/scalable/apps"
+  if [ "$(readlink -f "$APPIMAGE")" != "$(readlink -f "$kept" 2>/dev/null)" ]; then
+    cp "$APPIMAGE" "$kept.new" && chmod 755 "$kept.new" && mv -f "$kept.new" "$kept"
+  fi
+  cp "$icon" "$data/icons/hicolor/scalable/apps/rearmed-mods.svg"
+}
+
 case "${1:-}" in
 --menu)
+  if keep; then
+    exec_line="\"$kept\"" icon_line=rearmed-mods
+  else
+    exec_line="\"$here/rearmed-mods\"" icon_line=$icon
+  fi
   mkdir -p "$(dirname "$entry")"
   cat > "$entry" <<END
 [Desktop Entry]
 Type=Application
 Name=Re-ARMed Mods
 Comment=The mods of RS Re-ARMed: install them, switch them on, set their keys
-Exec="$here/rearmed-mods"
-Icon=$here/../../gui/icon/AppIcon.svg
+Exec=$exec_line
+Icon=$icon_line
 Terminal=false
 Categories=Game;Settings;
 StartupWMClass=rearmed-mods
@@ -23,6 +47,21 @@ END
   exit 0 ;;
 --no-menu)
   rm -f "$entry" && echo "removed: $entry"
+  if [ -f "$kept" ]; then rm -f "$kept" && echo "removed: $kept"; fi
   exit 0 ;;
 esac
+
+# An AppImage opened while the menu starts a kept copy: the copy becomes this one
+if [ -f "$entry" ] && [ -f "$kept" ]; then keep; fi
+
+if ! command -v python3 >/dev/null 2>&1; then
+  msg="Re-ARMed Mods needs Python 3, which is not on this system. Install it with your distribution's package manager, then start Re-ARMed Mods again."
+  echo "rearmed-mods: $msg" >&2
+  if [ ! -t 2 ]; then
+    if command -v zenity >/dev/null 2>&1; then zenity --error --title "Re-ARMed Mods" --width 480 --text "$msg"
+    elif command -v kdialog >/dev/null 2>&1; then kdialog --title "Re-ARMed Mods" --error "$msg"
+    fi
+  fi
+  exit 127
+fi
 exec python3 "$here/app.py" "$@"
