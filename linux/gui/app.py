@@ -1038,6 +1038,8 @@ class App(Gtk.Window):
                     child.connect("color-set" if isinstance(child, Gtk.ColorButton) else "clicked", lambda *_: blind.draw())
         out = [g, self.check("With Extended Range on, the low B takes its low string color", on_off("ExtendedRangeColor"),
                              lambda on: store.set(seven, "ExtendedRangeColor", "on" if on else "off")),
+               self.check("A six-string bass's high C in the B string's color (off: the high e's)", flag("bass_high_c_b"),
+                          lambda on: store.set(seven, "bass_high_c_b", "1" if on else "0")),
                Gtk.Separator(), label("String spacing on the neck", "caption")]
         for name, key in catalog.SPACING_KEYS:
             out.append(self.slider(name, 0, 4, 0.1, lambda k=key: catalog.spacing_slider(store.ini.value(seven, k) or ""),
