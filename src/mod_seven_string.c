@@ -106,7 +106,8 @@ __attribute__((constructor)) static void seven_init(void) {
                {"bass", seven_bass_init},
                {"spacing", seven_spacing_init},
                {"arrangements", seven_arrangements_init},
-               {"native charts", seven_native_init}};
+               {"native charts", seven_native_init},
+               {"extended tones", seven_tones_init}};
   for (size_t i = 0; i < sizeof parts / sizeof *parts; i++)
     if (parts[i].init()) {
       rsm_log("seven-string: the %s part has no mid points on %s: the guitar keeps six strings", parts[i].name,

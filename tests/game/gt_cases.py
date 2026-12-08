@@ -8,7 +8,7 @@ import re
 
 import gt_log as L
 import gt_routes as R
-from gt_game import HIGHWAY, MAIN, PAUSE, RIFF, SONG_PAGE, SONGS, TUNER, Stuck
+from gt_game import DIALOG, HIGHWAY, MAIN, MP_TUNER, PAUSE, RIFF, SONG_PAGE, SONGS, SPLIT, TUNER, Stuck
 from gt_log import Check
 
 TARGET = {"mac": "mac-x64", "lp": "win-x86"}
@@ -191,28 +191,38 @@ def seven_song_checks(chart):
           src="rearmed-mods src/seven_native.c:86").at("session"),
         C("manifests rewritten", r"^\[rsmods\] seven-string: native: manifest text of \d+ bytes: ([1-9]\d*) native "
           r"arrangement", src="rearmed-mods src/seven_native.c:123").at("session"),
-        C("guitar built with %d strings" % n, r"^\[rsmods\] seven-string: strings: player 0's guitar rebuilt: %d strings" % n,
-          src="rearmed-mods src/seven_strings.c:188"),
+        # built by this song, or by an earlier one of the game (the stored tuning then says the guitar's count)
+        C("guitar built with %d strings" % n, r"^\[rsmods\] seven-string: strings: (player 0's guitar rebuilt: %d strings|"
+          r"target tuning stored \(player 0, [^)]*\): %d strings .*the guitar's %d )" % (n, n, n),
+          src="rearmed-mods src/seven_strings.c:188,372"),
         C("tuner on string %d" % low_string + (" at MIDI %d" % low if low else ""),
           r"^\[rsmods\] seven-string: tuner: session 0x[0-9a-f]+ selects string %d, target MIDI (\d+)" % low_string,
           groups={1: str(low)} if low else None, src="rearmed-mods src/seven_tuner.c:474"),
+        # logged when the detection's range is lowered: once a game unless a higher song came between
         C("tuner's low range", r"^\[rsmods\] seven-string: tuner: low range: detection 0x[0-9a-f]+ lowest open note \d+ -> %s"
-          % (low or r"\d+"), src="rearmed-mods src/seven_tuner.c:483"),
+          % (low or r"\d+"), src="rearmed-mods src/seven_tuner.c:483").at("session"),
         C("SNXR converted (%d strings)" % n, r"^\[rsmods\] seven-string: native: SNXR body converted in place: guitar, %d strings" % n,
           src="rearmed-mods src/seven_native.c:149"),
         C("RS7X block read", r"^\[rsmods\] seven-string: chords: SNG 0x[0-9a-f]+: body \d+ bytes, .*RS7X v\d+ block \d+ "
           r"bytes: guitar, %d strings" % n, src="rearmed-mods src/seven_chords.c:713"),
         C("detection widened", r"^\[rsmods\] seven-string: pitch: song detection widened \(strings, lowest open note\) "
           r"\(%d, %s\)" % (n, low or r"\d+"), src="rearmed-mods src/seven_pitch.c:570"),
+        # logged when a guitar takes the model: a guitar that keeps it from an earlier song of the game says nothing
         C("headstock model shown", r"^\[rsmods\] seven-string: headstock: guitar 0x[0-9a-f]+ shows the %d-string headstock "
-          r"model" % n, src="rearmed-mods src/seven_headstock.c:1092"),
+          r"model" % n, src="rearmed-mods src/seven_headstock.c:1093").at("session"),
+        # the song list's rows (built once a game): an extended chart's sum moved past the stock ones (1000 a kind;
+        # only extended charts have the line)
+        C("the song list sorts extended charts apart", r"^\[rsmods\] seven-string: names: the song list's sort: kind "
+          r"[1-4], sum -?\d+ -> -?\d+", src="rearmed-mods src/seven_names.c:545 (RS Re-ARMed with seven_tsum)")
+        .at("session"),
         C("chord frames", r"^\[rsmods\] seven-string: chord drawing: chord frame up to string \d+: string axis scale",
           src="rearmed-mods src/seven_chdraw.c:147",
           optional="logged when a chord's frame is built: the part played may have had no chord"),
     ]
     if tuning:
+        # a name is logged once a game (seven_names.c nlog)
         out.append(C("tuning named %s" % tuning, r"^\[rsmods\] seven-string: names: .* -> \"%s\"" % re.escape(tuning),
-                     src="rearmed-mods src/seven_names.c:414,451,477"))
+                     src="rearmed-mods src/seven_names.c:414,451,477").at("session"))
     return out + freed_checks()
 
 
@@ -322,6 +332,38 @@ def r_chart_song(chart_name, hold=25):
         ch = ctx.chart(chart_name)
         song_route(lambda c: ch["key"], lambda c: ch["search"], hold=hold)(ctx)
     return route
+
+
+def r_tones(ctx):
+    """The tones song: once the chart has changed to Tone_E (5 s), pause, TUNER (the third entry) and back to the song
+    (the game sets the song's tone again: the mod's Tone_E, not the game's Base), Esc back to the pause menu,
+    RESUME, then play until the checks are in, out."""
+    d = ctx.d
+    ch = ctx.chart("tones")
+
+    def at_tuner(d):
+        ctx.snap("tuner")
+
+    R.learn_song(d, ch["key"], ch["search"], tuner=at_tuner)
+    ctx.until(["the first change"], 30)
+    R.pause(d)
+    R.pause_menu_top(d)
+    for _ in range(2):
+        d.key("down")
+        d.poll(0.6)
+    d.press("return", lambda: d.screen != PAUSE, settle=1.0, retry=3, tries=2)
+    ctx.snap("in_song_tuner")
+    d.note("the pause menu's TUNER: %s" % d.screen)
+    tuner = d.screen
+    if tuner not in (HIGHWAY, PAUSE):  # the tuner (Tuner): Esc leaves it for the pause menu (Delete does nothing)
+        d.press("esc", lambda: d.screen != tuner, settle=1.0, retry=4, tries=3)
+    if d.screen == PAUSE:  # RESUME
+        R.pause_menu_top(d)
+        d.press("return", HIGHWAY, settle=0.3, retry=3, tries=2)
+    ctx.until(ctx.in_song_checks(), 45)
+    ctx.snap("highway")
+    R.exit_song(d)
+    R.home(d)
 
 
 def r_songbridge(ctx):
@@ -481,6 +523,37 @@ def checks_alternates(ctx):
     ]
 
 
+def checks_tones(ctx):
+    """The made-up song whose Lead names Tone_A..Tone_F and changes to Tone_E and Tone_F (fixtures.py TONES_CHANGES):
+    the mod plays every change itself, on both editions alike."""
+    ch = ctx.chart("tones")
+    src = "rearmed-mods src/seven_tones.c"
+    t = r"^\[rsmods\] seven-string: tones: "
+    out = playing_checks(ch["key"]) + freed_checks() + [
+        C("extended tones on", r"^\[rsmods\] seven-string: extended tones \(Tone_E\.\.Tone_Z\): on",
+          src=src + " seven_tones_init").at("session"),
+        C("the manifest's extra tones read", t + r"arrangement [0-9a-f]{32}: extra tones E,F$", src=src + " on_load")
+        .at("session"),
+        C("the arrangement played by the mod", t + r"player 1's arrangement [0-9a-f]{32}: extra tones E,F, played by "
+          r"the mod", src=src + " observe"),
+        C("no tone refused", t + r"player \d: .* not applied", forbid=True, src=src + " handle"),
+        C("no registration refused", t + r"player \d: Tone_. \(.*\) registered: no", forbid=True,
+          src=src + " register_extras"),
+        C("the first change", t + r"player 1: the first tone change, 4 at ", src=src + " observe"),
+    ]
+    for x in "EF":
+        out.append(C("Tone_%s registered" % x, t + r"player 1: Tone_%s \(GameTestTone%s\) registered: yes" % (x, x),
+                     src=src + " register_extras"))
+    # Base before the first change, then each tone as the chart changes to it (the stock ones through the mod too)
+    for x in ("Base", "E", "F", "A", "B", "C", "D"):
+        key = "GameTestToneA" if x == "Base" else "GameTestTone" + x
+        out.append(C("Tone_%s applied" % x, t + r"player 1: Tone_%s applied \(%s\)" % (x, key), src=src + " handle"))
+    # the pause menu's tuner during Tone_E (r_tones): back in the song the tone is set again, the mod's, not Base
+    out.append(C("Tone_E again after the tuner", t + r"player 1: Tone_E applied again \(GameTestToneE\)",
+                 src=src + " handle"))
+    return out
+
+
 # The basic mods in a song: each mod's switch on (read live), its key, and the line it logs (rearmed-mods src/)
 BASIC_MODS = [
     # (mod, ini keys, key in the song, check name, pattern, src)
@@ -552,8 +625,10 @@ def r_song_lists(ctx):
     d = ctx.d
     R.open_song_list(d)
     ctx.until(["song list titles on", "song previews switch"], 5)
-    for _ in range(3):
-        d.key("down")
+    # the list keeps its cursor, which may be on its last row (sorted by tuning, the extended charts are last) or its
+    # first: Down, Up, Up highlight two songs or more wherever it is
+    for k in ("down", "up", "up"):
+        d.key(k)
         d.poll(0.8)
     d.key("tab")
     d.poll(1.5)
@@ -567,6 +642,102 @@ def checks_song_lists(ctx):
     return [C("song list titles on", r"^\[rsmods\] song list titles on", src="rearmed-mods src/mod_song_list_titles.c:41"),
             C("song previews switch", r"^\[rsmods\] song previews (on|off)", src="rearmed-mods src/mod_song_previews.c:13"),
             C("songs highlighted", r"^\[rsmods\] song: \S+", min=2, src="rearmed-mods src/rsmods.c:336")]
+
+
+# Player 2's input: the test input's channel 2 (run.py gives every game `silence` there), the second entry of
+# AVAILABLE INPUTS
+P2_INPUT = "RS Re-ARMed Test Input channel 2"
+P2_INPUT_ENTRY = 1
+
+
+def coop_profiles(ctx):
+    """-> player 1's and player 2's profile (profiles.json's co-op pair, which setup.py takes from the test saves)
+    and order(): the test saves' profile list as it is now, the last saved first (the game's lists' order)."""
+    pr = (ctx.runner.profiles or {}).get(ctx.edition) or {}
+    pair = pr.get("coop") or {}
+    if not pair.get("player1") or not pair.get("player2"):
+        raise Stuck("profiles.json has no co-op pair for %s" % ctx.edition)
+    path = L.profile_list_path(pr.get("steam"), pr.get("account"))
+
+    def order():
+        try:
+            return [p.get("PlayerName") for p in L.local_profiles(path)]
+        except (OSError, ValueError) as e:
+            raise Stuck("the test saves' profile list can't be read (%s): %s" % (path, e))
+    return pair["player1"], pair["player2"], order
+
+
+def r_coop(ctx):
+    """Multiplayer with the co-op pair: player 2's profile (its input set first to the test input's channel 2 when
+    it has another or none, and kept: the test saves keep it), player 1 on Lead and player 2 on Bass (Standard),
+    Nickelback (7-string Lead, 5-string Bass), the tuner of both, the split screen until the checks are in, out by
+    the pause menu. Multiplayer saves player 2's profile last, so player 1's is entered again at the end: it stays
+    first in the profile list, which the next start's autoload enters and setup.py's pair reads."""
+    d = ctx.d
+    ch = ctx.chart("nickelback")
+    p1, p2, order = coop_profiles(ctx)
+
+    def unplugged(d):
+        # with no input for player 2 the game says its cable is unplugged, on the tuner, before any key
+        d.hold(4, until=lambda: d.screen == DIALOG)
+        if d.screen == DIALOG:
+            ctx.snap("notice")
+            raise Stuck("a notice on the Multiplayer tuner before any key (player 2's cable unplugged?)", d.screen)
+
+    try:
+        if order()[0] != p1:  # a Multiplayer left before: the profile entered at the start is player 2's
+            d.note("%s is not first in the profile list: entered" % p1)
+            R.switch_profile(d, p1, order)
+        got = R.mp_profiles(d, p1, p2, order)
+        if got != P2_INPUT:
+            d.note("player 2 (%s) on %s: its input set to %s" % (p2, '"%s"' % got if got else "no input", P2_INPUT))
+            R.home(d)
+            R.switch_profile(d, p2, order)
+            R.set_input_channel(d, P2_INPUT_ENTRY)
+            R.switch_profile(d, p1, order)
+            got = R.mp_profiles(d, p1, p2, order)
+            if got != P2_INPUT:
+                raise Stuck("player 2's input is %s after setting it, not %s" % (got, P2_INPUT), d.screen)
+        ctx.snap("options")
+        R.mp_paths(d)
+        R.mp_open_song(d, ch["key"], ch["search"])
+        R.play_from_page(d, tuner=lambda d: ctx.snap("tuner"), screens=(MP_TUNER, SPLIT), before_tuner=unplugged)
+        ctx.until(ctx.in_song_checks(), 30)
+        ctx.snap("split")
+        R.exit_song(d)
+        R.home(d)
+    finally:
+        try:
+            if order()[0] != p1:
+                R.home(d)
+                R.switch_profile(d, p1, order)
+        except Stuck as e:
+            d.note("%s not entered again: %s" % (p1, e))
+
+
+def checks_coop(ctx):
+    """Player 1 the 7-string Lead, player 2 the 5-string Bass (players 0 and 1 in the log): both built (by this song,
+    or already by an earlier one: the stored tuning says the guitar's count), the bass's low B and high C in its own
+    colours while the guitar keeps its B string's (no song-wide swap with a guitar)."""
+    ch = ctx.chart("nickelback")
+    stored = r"^\[rsmods\] seven-string: strings: "
+    return playing_checks(ch["key"]) + [
+        C("player 2 on the test input's channel 2", r'^\[rs-mods\] player 2 on "%s"' % re.escape(P2_INPUT),
+          src="rs-rearmed tools/ws7/recomp/overrides/mods/mods_shared.c:634"),
+        C("the split-screen song", r"^\[rsmods\] menu: %s" % SPLIT, src="rearmed-mods src/rsmods.c:327"),
+        C("player 1's target stored", stored + r"target tuning stored \(player 1, ",
+          src="rearmed-mods src/seven_strings.c (on_gkt)"),
+        C("player 0's guitar built with 7 strings",
+          stored + r"(player 0's guitar rebuilt: 7 strings|target tuning stored \(player 0, [^)]*\): 7 strings .*the guitar's 7 )",
+          src="rearmed-mods src/seven_strings.c (rebuild_player, on_gkt)"),
+        C("player 1's bass built with 5 strings",
+          stored + r"(player 1's guitar rebuilt: 5 strings|target tuning stored \(player 1, [^)]*\): .*the guitar's \d \(bass 5\))",
+          src="rearmed-mods src/seven_strings.c (rebuild_player, on_gkt)"),
+        C("player 1's bass colours per player", r"^\[rsmods\] seven-string: colours: player 1's 5-string bass: its low B",
+          src="rearmed-mods src/seven_colours.c (follow_players)"),
+        C("the guitar's B string keeps its colour", r"^\[rsmods\] seven-string: colours: player 0's \d-string bass",
+          forbid=True, src="rearmed-mods src/seven_colours.c (follow_players)"),
+    ] + freed_checks()
 
 
 def bass_low(ch):
@@ -612,11 +783,21 @@ def checks_bass5(ctx):
           r"floor \d+ -> \d+ \(lowest open (21|23),", src="rearmed-mods src/seven_pitch.c:276"),
         C("the bass's tuner on its low string", r"^\[rsmods\] seven-string: tuner: session 0x[0-9a-f]+ selects string 4, "
           r"target MIDI (21|23)", min=2, src="rearmed-mods src/seven_tuner.c:474"),
+        # the low B's colours: song-wide (no guitar in the song; the tuner's target sets it before the song), and the
+        # player's own (the colour getters' remap, what co-op with a guitar relies on)
+        C("the bass's low B in string 6's colours", r"^\[rsmods\] seven-string: the bass's low B shows string 6's colours",
+          src="rearmed-mods src/seven_colours.c (publish)").at("session"),
+        C("player 0's bass colours per player", r"^\[rsmods\] seven-string: colours: player 0's 5-string bass: its low B",
+          src="rearmed-mods src/seven_colours.c (follow_players; RS Re-ARMed with seven_cbuv / seven_cbget)").at("session"),
+        # the detection's own open notes of the low B (rs7string's RsxrPitch_BassDetector)
+        C("the low B in the detection's open notes", r"^\[rsmods\] seven-string: pitch: detection 0x[0-9a-f]+: the "
+          r"bass's open string 4 -> MIDI (21|22|23)", src="rearmed-mods src/seven_pitch.c (write_det; detection_open6)")
+        .at("session"),
     ]
     for n in names:
         if n:
             out.append(C("tuning named %s" % n, r"^\[rsmods\] seven-string: names: .* -> \"%s\"" % re.escape(n),
-                         src="rearmed-mods src/seven_names.c:414,451,477"))
+                         src="rearmed-mods src/seven_names.c:414,451,477").at("session"))
     return out
 
 
@@ -668,6 +849,30 @@ def checks_songbridge(ctx):
     ] + playing_checks(ch["key"])
 
 
+def r_headstock_removed(ctx):
+    """Nickelback's 7-string Lead with Remove Headstock on in songs: the highway's snapshot, and the scene dump
+    (SceneDumpKey) while the song plays, to see the 7-string headstock model under the hidden frame."""
+    d = ctx.d
+    ch = ctx.chart("nickelback")
+    R.learn_song(d, ch["key"], ch["search"], tuner=lambda d: ctx.snap("tuner"))
+    ctx.until(["headstock model shown", "headstock hidden", "pegs hidden"], 45)
+    ctx.snap("highway")
+    d.key("x")
+    ctx.until(["scene dump written"], 30)
+    R.exit_song(d)
+    R.home(d)
+
+
+def checks_headstock_removed(ctx):
+    ch = ctx.chart("nickelback")
+    return [c for c in seven_song_checks(ch) if c.name == "headstock model shown"] + playing_checks(ch["key"]) + [
+        C("headstock hidden", r"^\[rsmods\] scene: hid MeshGuitarFrame", src="rearmed-mods src/rsmods_scene.c:375"),
+        C("pegs hidden", r"^\[rsmods\] scene: hid MeshGuitarPeg", src="rearmed-mods src/rsmods_scene.c:375"),
+        C("scene dump written", r"^\[rsmods\] scene: dump written to scene-dump.txt",
+          src="rearmed-mods src/rsmods_scene.c:469"),
+    ]
+
+
 def checks_chart(chart_name, extra=()):
     def f(ctx):
         ch = ctx.chart(chart_name)
@@ -700,11 +905,19 @@ CASES = [
          route=r_chart_song("fearfactory", hold=45), checks=checks_chart("fearfactory"), charts=("fearfactory",)),
     Case("bass5", ["regression", "extended"], "Nickelback's and Jinjer's 5-string Bass: names, the bass built with 5 "
          "strings, the tuner, SNXR, detection, the low string heard", route=r_bass5, checks=checks_bass5, charts=("jinjer", "nickelback")),
+    Case("headstock_removed", ["regression", "extended"], "Nickelback (7-string Lead) with Remove Headstock on in songs: "
+         "the 7-string headstock model and the stock frame and pegs hidden, a scene dump", route=r_headstock_removed,
+         checks=checks_headstock_removed, charts=("nickelback",),
+         ini={("Toggle Switches", "Headstock"): "on", ("Toggle Switches", "RemoveHeadstockWhen"): "song",
+              ("Keybinds", "SceneDumpKey"): "X"}),
     Case("alternates", ["regression", "extended"], "the made-up package with 7 arrangements: the list scrolls, the "
          "last one plays", route=r_alternates, checks=checks_alternates, charts=("alternates",)),
-    Case("coop", ["regression", "extended"], "Multiplayer with two profiles on the fake input's channels",
-         charts=("nickelback",), needs=("fake_input", "two_profiles", "coop_route"),
-         manual="Multiplayer, the second profile, Learn a Song, P1 7-string Lead, P2 5-string Bass, 20 s, pause, exit"),
+    Case("tones", ["regression", "extended"], "the made-up song whose Lead names six tones and changes to Tone_E and "
+         "Tone_F: each change applied by the mod, Tone_E again after the pause menu's tuner (both editions)",
+         route=r_tones, checks=checks_tones, charts=("tones",)),
+    Case("coop", ["regression", "extended"], "Multiplayer with the co-op pair on the test input's channels 1 and 2: "
+         "P1 7-string Lead, P2 5-string Bass, the split screen, pause, exit", route=r_coop, checks=checks_coop,
+         charts=("nickelback",), needs=("fake_input", "two_profiles"), timeout=420),
     Case("score_attack", ["regression"], "Score Attack (the song page's last entry), EASY, Skip Tuner, play, exit",
          route=r_score_attack, checks=checks_score_attack),
     Case("guitarcade", ["regression"], "Guitarcade, a game, Skip Tuner (the built-in fix)", route=r_guitarcade,

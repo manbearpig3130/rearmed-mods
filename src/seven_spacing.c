@@ -1,5 +1,5 @@
 // Seven-String Guitar (seven.h): the spacing part (seven_spacing.h). After rs7string's spacing feature
-// (github.com/SomeeName/rs7string, MIT, by SomeeName): its PUBGA hook answers Rnd_GetStringAttachPoint scaled.
+// (github.com/SomeeName/rs-extended-range, MIT, by SomeeName): its PUBGA hook answers Rnd_GetStringAttachPoint scaled.
 //
 // The point seven_pubga (Rnd_GetStringAttachPoint's entry; the pitch part answers strings 6/7 there, from strings 0 and
 // 1 by the game's query, which this hook scales too, so the extra strings follow the spacing) gets a second hook here:

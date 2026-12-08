@@ -78,17 +78,17 @@ int main(void) {
   int a = 0, b = 0, c = 0;
   CHECK(seven_bass_max_strings() == 0 && !seven_bass_any_guitar());
   uint32_t s0 = seven_bass_serial();
-  seven_bass_setup(&a, 2, 5, 1000);
+  seven_bass_setup(&a, 2, 5, 0, 1000);
   CHECK(seven_bass_strings_of(&a) == 5 && seven_bass_strings_of(&b) == 0 && seven_bass_strings_of(NULL) == 0);
   CHECK(seven_bass_max_strings() == 5 && !seven_bass_any_guitar() && seven_bass_serial() != s0);
-  seven_bass_setup(&b, 0, 0, 2000);  // a guitar player of the same song
+  seven_bass_setup(&b, 0, 0, 0, 2000);  // a guitar player of the same song
   CHECK(seven_bass_any_guitar() && seven_bass_max_strings() == 5 && seven_bass_strings_of(&a) == 5);
   uint32_t s1 = seven_bass_serial();
-  seven_bass_setup(&b, 0, 0, 2500);  // the same again: nothing changes
+  seven_bass_setup(&b, 0, 0, 0, 2500);  // the same again: nothing changes
   CHECK(seven_bass_serial() == s1);
-  seven_bass_setup(&a, 2, 6, 3000);  // the same detector replaces its setup
+  seven_bass_setup(&a, 2, 6, 0, 3000);  // the same detector replaces its setup
   CHECK(seven_bass_strings_of(&a) == 6 && seven_bass_max_strings() == 6);
-  seven_bass_setup(&c, 2, 5, 8000);  // a is exactly 5000 old: kept (only more than 5000 goes); b (2500) goes
+  seven_bass_setup(&c, 2, 5, 0, 8000);  // a is exactly 5000 old: kept (only more than 5000 goes); b (2500) goes
   CHECK(seven_bass_strings_of(&a) == 6 && seven_bass_strings_of(&c) == 5);
   CHECK(!seven_bass_any_guitar());
   seven_bass_clear();
@@ -96,24 +96,84 @@ int main(void) {
   // the clock as ms wraps (after 49.7 days of uptime), and a setup from before the wrap still ages out
   CHECK(seven_ms_of(1.5) == 1500 && seven_ms_of(4294967.296) == 0 && seven_ms_of(4294968.0) == 704);
   CHECK(seven_ms_of(-1) == 0 && seven_ms_of(1e30) == 0);
-  seven_bass_setup(&a, 2, 6, seven_ms_of(4294966.0));  // a 6-string bass 1.3 s before the wrap
+  seven_bass_setup(&a, 2, 6, 0, seven_ms_of(4294966.0));  // a 6-string bass 1.3 s before the wrap
   CHECK(seven_bass_max_strings() == 6);
-  seven_bass_setup(&b, 2, 5, seven_ms_of(4294966.0 + 3.0));  // 3 s later, past the wrap: the same song
+  seven_bass_setup(&b, 2, 5, 0, seven_ms_of(4294966.0 + 3.0));  // 3 s later, past the wrap: the same song
   CHECK(seven_bass_strings_of(&a) == 6 && seven_bass_strings_of(&b) == 5);
-  seven_bass_setup(&c, 0, 0, seven_ms_of(4294966.0 + 20.0));  // a later song, a guitar alone: both go
+  seven_bass_setup(&c, 0, 0, 0, seven_ms_of(4294966.0 + 20.0));  // a later song, a guitar alone: both go
   CHECK(seven_bass_max_strings() == 0 && seven_bass_any_guitar() && seven_bass_strings_of(&a) == 0);
   seven_bass_clear();
-  seven_bass_setup(&a, 2, 6, 1000);
-  seven_bass_setup(&b, 0, 0, 3000);
-  seven_bass_setup(&c, 2, 5, 6000);  // a is 5000 old: kept; the table is full: the oldest (a) is replaced
+  seven_bass_setup(&a, 2, 6, 0, 1000);
+  seven_bass_setup(&b, 0, 0, 0, 3000);
+  seven_bass_setup(&c, 2, 5, 0, 6000);  // a is 5000 old: kept; the table is full: the oldest (a) is replaced
   CHECK(seven_bass_strings_of(&a) == 0 && seven_bass_strings_of(&c) == 5 && seven_bass_strings_of(&b) == 0);
   CHECK(seven_bass_any_guitar() && seven_bass_max_strings() == 5);
-  seven_bass_setup(&a, 2, 6, 9001);  // b (3000) is 6001 old: dropped; c (6000) stays
+  seven_bass_setup(&a, 2, 6, 0, 9001);  // b (3000) is 6001 old: dropped; c (6000) stays
   CHECK(!seven_bass_any_guitar() && seven_bass_strings_of(&c) == 5 && seven_bass_strings_of(&a) == 6);
-  seven_bass_setup(&b, 0, 0, 20000);  // everything earlier is dropped
+  seven_bass_setup(&b, 0, 0, 0, 20000);  // everything earlier is dropped
   CHECK(seven_bass_max_strings() == 0 && seven_bass_any_guitar() && seven_bass_strings_of(&a) == 0);
   CHECK(seven_bass_strings_of(&b) == 0);
   seven_bass_clear();
+  // Emulated Bass: a 6-string bass chart on a guitar detector has the bass colours (no guitar in the song), but no
+  // extended-bass pitch; a 5-string bass chart beside it keeps the largest chart (two players)
+  seven_bass_setup(&a, 1, 0, 6, 1000);
+  CHECK(seven_bass_max_chart() == 6 && seven_bass_max_strings() == 0 && seven_bass_strings_of(&a) == 0);
+  CHECK(!seven_bass_any_guitar());
+  seven_bass_setup(&b, 2, 5, 0, 1200);  // a real 5-string bass: its chart is at least its strings
+  CHECK(seven_bass_max_chart() == 6 && seven_bass_max_strings() == 5 && !seven_bass_any_guitar());
+  s1 = seven_bass_serial();
+  seven_bass_setup(&a, 1, 0, 0, 1600);  // the emulated player's chart is a guitar's now: a guitar, only b's 5 left
+  CHECK(seven_bass_any_guitar() && seven_bass_max_chart() == 5 && seven_bass_serial() != s1);
+  seven_bass_clear();
+  CHECK(seven_bass_max_chart() == 0);
+
+  // the low B swap: each setup decides it (an extended-bass chart, no guitar), and so does each tuner read; the last wins
+  CHECK(!seven_bass_low_b());
+  seven_bass_setup(&a, 2, 5, 0, 1000);
+  CHECK(seven_bass_low_b());
+  seven_bass_setup(&b, 0, 0, 0, 1200);  // a guitar beside it (co-op): the per-player remap's, not the swap
+  CHECK(!seven_bass_low_b());
+  s1 = seven_bass_serial();
+  seven_bass_tuner_low_b(1);  // a bass target read in the tuner after the song: the tuner's word wins
+  CHECK(seven_bass_low_b() && seven_bass_serial() != s1);
+  s1 = seven_bass_serial();
+  seven_bass_tuner_low_b(1);  // the same: nothing to publish
+  CHECK(seven_bass_serial() == s1);
+  seven_bass_setup(&a, 2, 5, 0, 1300);  // the song's setup again: its own word
+  CHECK(!seven_bass_low_b() && seven_bass_serial() != s1);
+  seven_bass_clear();
+  CHECK(!seven_bass_low_b());
+  seven_bass_setup(&a, 1, 0, 6, 1000);  // Emulated Bass alone
+  CHECK(seven_bass_low_b());
+  seven_bass_clear();
+  // the tuner's rule: an extended bass's target, unless a guitar's was read within the second (co-op reads both)
+  CHECK(seven_tuner_low_b(1, 0, 0) && seven_tuner_low_b(1, 1, 1001) && seven_tuner_low_b(1, 1, 5000));
+  CHECK(!seven_tuner_low_b(1, 1, 0) && !seven_tuner_low_b(1, 1, 500) && !seven_tuner_low_b(1, 1, 1000));
+  CHECK(!seven_tuner_low_b(0, 0, 0) && !seven_tuner_low_b(0, 1, 5000));
+
+  // the tuner's key table: its own entry, a free one, then the oldest in turn (not always the first)
+  {
+    int o[7];
+    const void *keys[4] = {0};
+    unsigned next = 0;
+    for (int i = 0; i < 4; i++) {
+      const int at = seven_table_slot(keys, 4, &o[i], &next);
+      CHECK(at == i);
+      keys[at] = &o[i];
+    }
+    CHECK(seven_table_slot(keys, 4, &o[2], &next) == 2 && next == 0);  // known: no eviction
+    int at = seven_table_slot(keys, 4, &o[4], &next);
+    CHECK(at == 0 && next == 1);
+    keys[at] = &o[4];
+    at = seven_table_slot(keys, 4, &o[5], &next);
+    CHECK(at == 1 && next == 2);  // the second player's array evicts the next, not the first player's again
+    keys[at] = &o[5];
+    CHECK(seven_table_slot(keys, 4, &o[4], &next) == 0 && next == 2);
+    at = seven_table_slot(keys, 4, &o[6], &next);
+    CHECK(at == 2);
+    keys[at] = &o[6];
+    CHECK(seven_table_slot(keys, 4, &o[3], &next) == 3);  // still there
+  }
 
   // features
   CHECK(!seven_feature(SEVEN_F_BASS));
@@ -140,17 +200,19 @@ int main(void) {
   seven_settings s;
   seven_settings_parse(&s, get, bad, NULL);  // no keys: the defaults
   CHECK(s.spacing_guitar7 == 0 && s.spacing_bass6 == 0 && s.string7_line == 1 && s.diagrams7 == 1 && s.lowrange == 1);
+  CHECK(s.bass_high_c_b == 1);
   CHECK(s.string7_rgb[0] == 0xFF66CC && s.string7_rgb[1] == 0xFF66CC && !s.string7_set[0] && !s.string7_set[1] && !g_bad);
   set("spacing_guitar7", "1.5");
   set("spacing_guitar8", "9");
   set("spacing_bass5", "0.5");
   set("lowrange", "0");
+  set("bass_high_c_b", "off");
   set("string7_line", "off");
   set("diagrams7", "1");
   set("string7_N", "112233");
   seven_settings_parse(&s, get, bad, NULL);
   CHECK(s.spacing_guitar7 == 1.5f && s.spacing_guitar8 == 0 && s.spacing_bass5 == 0.5f && s.spacing_bass6 == 0);
-  CHECK(g_bad == 1 && !s.lowrange && !s.string7_line && s.diagrams7);
+  CHECK(g_bad == 1 && !s.lowrange && !s.string7_line && s.diagrams7 && !s.bass_high_c_b);
   CHECK(s.string7_rgb[0] == 0x112233 && s.string7_rgb[1] == 0x112233 && s.string7_set[0] && !s.string7_set[1]);
   set("string7_CB", "445566");
   seven_settings_parse(&s, get, bad, NULL);

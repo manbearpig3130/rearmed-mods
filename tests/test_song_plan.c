@@ -32,5 +32,41 @@ int main(void) {
   CHECK(!song_plan_parse("{\"Entries\": {}}", &p) && p.max_difficulty == -1);
   CHECK(!song_plan_parse("{\"Tones\": [{\"Key\": \"a\", \"Volume\": \"1\"", &p));  // cut short
   CHECK(!song_plan_parse("{\"Tone_Base\": \"missing\", \"Tones\": [{\"Key\": \"other\", \"Volume\": \"1\"}]}", &p));
+  // the changes: lines of at most the given length, every change kept, past Tone_D passed over, all or nothing
+  {
+    static float at[1024];
+    static int slot[1024];
+    for (int i = 0; i < 1024; i++) at[i] = 1.5f * (float)i, slot[i] = i % 7 == 6 ? 9 : i % 5;
+    static char out[32768];
+    size_t len = (size_t)snprintf(out, sizeof out, "plan x\n");
+    CHECK(song_plan_changes(out, sizeof out, &len, at, slot, 1024, 400));
+    CHECK(len == strlen(out));
+    int items = 0, lines = 0, longest = 0, ended = 0;
+    for (char *l = out, *e; *l; l = e + 1) {
+      e = strchr(l, '\n');
+      if (!e) break;
+      if ((int)(e - l + 1) > longest) longest = (int)(e - l + 1);
+      if (!strncmp(l, "planat", 6)) {
+        lines++;
+        for (char *c = l + 6; c < e; c++) items += *c == ':';
+      }
+      ended = !strncmp(l, "planend\n", 8);
+    }
+    int want = 0;
+    for (int i = 0; i < 1024; i++) want += slot[i] < SONG_PLAN_SLOTS;
+    CHECK(items == want);
+    CHECK(lines > 1);
+    CHECK(longest <= 400);
+    CHECK(ended);
+    CHECK(strstr(out, "planat 0.000:0 1.500:1 3.000:2"));
+    // too small a buffer: 0, and the text before as it was
+    char small[600] = "plan y\n";
+    len = strlen(small);
+    CHECK(!song_plan_changes(small, sizeof small, &len, at, slot, 1024, 400));
+    CHECK(len == 7 && !strcmp(small, "plan y\n"));
+    // none: an empty planat line and the end
+    len = 0;
+    CHECK(song_plan_changes(small, sizeof small, &len, at, slot, 0, 400) && !strcmp(small, "planat\nplanend\n"));
+  }
   return check_done("test_song_plan");
 }

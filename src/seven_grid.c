@@ -1,5 +1,5 @@
 // Seven-String Guitar (seven.h): the grid part. After rs7string's native FretGrid, native next-note grid and fret
-// bars (github.com/SomeeName/rs7string, MIT, by SomeeName: src/features/fretgrid, nextgrid, frets).
+// bars (github.com/SomeeName/rs-extended-range, MIT, by SomeeName: src/features/fretgrid, nextgrid, frets).
 //
 // The grids grow by the edits of seven_string alone. Every FretGrid the game makes has cell rows of 8 strings (0x264
 // bytes, not 0x1cc) and fret-wire rows of 8 records, so the game's own code (its build, ApplyOffset, GetCellPos, the

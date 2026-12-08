@@ -124,10 +124,8 @@ static void test_swap(int ptr_size) {
   fill(&t, pb, ub, ptr_size);
   memcpy(orig_p, pb, sizeof pb), memcpy(orig_u, ub, sizeof ub);
 
-  CHECK(seven_swap_wanted(5, 0) && seven_swap_wanted(6, 0));
-  CHECK(!seven_swap_wanted(4, 0) && !seven_swap_wanted(0, 0) && !seven_swap_wanted(5, 1) && !seven_swap_wanted(6, 1));
 
-  seven_swap_apply(&s, &t, &owner, UV_KINDS, 3);
+  seven_swap_apply(&s, &t, &owner, UV_KINDS, 3, 0);
   int all = 1, others = 1;
   for (int m = 0; m < 2; m++)
     for (int k = 0; k < KINDS; k++) {
@@ -140,7 +138,7 @@ static void test_swap(int ptr_size) {
   CHECK(all && others);
   CHECK(s.swapped);
   // twice is nothing (it would save the swapped values as the originals)
-  seven_swap_apply(&s, &t, &owner, UV_KINDS, 3);
+  seven_swap_apply(&s, &t, &owner, UV_KINDS, 3, 0);
   seven_swap_restore(&s, &t, &owner);
   CHECK(memcmp(pb, orig_p, sizeof pb) == 0 && memcmp(ub, orig_u, sizeof ub) == 0);
   CHECK(!s.swapped);
@@ -148,7 +146,7 @@ static void test_swap(int ptr_size) {
   CHECK(memcmp(pb, orig_p, sizeof pb) == 0);
 
   // The game's build writes column 4 afresh while the swap is on: its entries are kept, the others restored
-  seven_swap_apply(&s, &t, &owner, UV_KINDS, 3);
+  seven_swap_apply(&s, &t, &owner, UV_KINDS, 3, 0);
   put_ptr_at(&t, 0, 3, 4, 0xABC000u);
   put_ptr_at(&t, 1, 15, 4, 0xDEF000u);
   uint32_t fresh = 0x40000000u;
@@ -163,18 +161,64 @@ static void test_swap(int ptr_size) {
   // Another manager (its column 4 is its own): the old swap is forgotten, nothing is written
   fill(&t, pb, ub, ptr_size);
   int other = 0;
-  seven_swap_apply(&s, &t, &owner, UV_KINDS, 3);
+  seven_swap_apply(&s, &t, &owner, UV_KINDS, 3, 0);
   fill(&t, pb, ub, ptr_size);  // a new manager at the same place: the game filled it afresh
   seven_swap_restore(&s, &t, &other);
   CHECK(!s.swapped && memcmp(pb, orig_p, sizeof pb) == 0 && memcmp(ub, orig_u, sizeof ub) == 0);
   // and a swap of the new one starts from its own column 4
-  seven_swap_apply(&s, &t, &other, UV_KINDS, 3);
+  seven_swap_apply(&s, &t, &other, UV_KINDS, 3, 0);
   CHECK(ptr_of(&t, 0, 1, 4) == ptr_of(&t, 0, 1, 6));
   seven_swap_restore(&s, &t, &other);
   CHECK(memcmp(pb, orig_p, sizeof pb) == 0);
+
+  // bass_high_c_b: column 5 (a six-string bass's high C) shows the stock column 4 (a guitar's B string), column 4 shows
+  // column 6; the rest stays, and the restore puts both back
+  seven_swap_apply(&s, &t, &other, UV_KINDS, 3, 1);
+  all = 1, others = 1;
+  for (int m = 0; m < 2; m++)
+    for (int k = 0; k < KINDS; k++) {
+      const uint64_t stock4 = 0x100000u + 0x1000u * (uint64_t)m + 0x100u * (uint64_t)k + 4;
+      all &= ptr_of(&t, m, k, 4) == ptr_of(&t, m, k, 6) && ptr_of(&t, m, k, 5) == stock4;
+      if (is_uv(k))
+        all &= uv_of(&t, m, k, 5) == 0x3f000000u + 0x1000u * (uint32_t)m + 0x100u * (uint32_t)k + 4;
+      else
+        all &= uv_of(&t, m, k, 5) == 0x3f000000u + 0x1000u * (uint32_t)m + 0x100u * (uint32_t)k + 5;
+      for (int c = 0; c < COLS; c++)
+        if (c != 4 && c != 5 &&
+            ptr_of(&t, m, k, c) != 0x100000u + 0x1000u * (uint64_t)m + 0x100u * (uint64_t)k + (uint64_t)c)
+          others = 0;
+    }
+  CHECK(all && others);
+  // the game's build rewrites a column-5 entry: kept; the rest of column 5 restored
+  put_ptr_at(&t, 1, 2, 5, 0x123000u);
+  seven_swap_restore(&s, &t, &other);
+  CHECK(ptr_of(&t, 1, 2, 5) == 0x123000u);
+  CHECK(ptr_of(&t, 0, 2, 5) == 0x100000u + 0x200u + 5 && ptr_of(&t, 1, 15, 5) == 0x100000u + 0x1000u + 0xf00u + 5);
+  CHECK(uv_of(&t, 1, 21, 5) == 0x3f000000u + 0x1000u + 0x1500u + 5);
+}
+
+// Per player (co-op, rs7string's BassSlot): an extended bass's low B -> column 6, its high C -> column 4 unless the
+// setting is off or the song-wide swap shows that in column 5 already; a guitar's / four-string bass's strings stay
+static void test_bass_slot(void) {
+  for (int s = 0; s < 8; s++)
+    for (int swap = 0; swap < 2; swap++)
+      for (int hc = 0; hc < 2; hc++) CHECK(seven_bass_slot(s, 0, swap, hc) == s);  // not shifted: nothing moves
+  for (int swap = 0; swap < 2; swap++)
+    for (int hc = 0; hc < 2; hc++) {
+      CHECK(seven_bass_slot(4, 1, swap, hc) == 6);  // the low B: string 6's colours, with the swap too (the same)
+      for (int s = 0; s < 8; s++)
+        if (s != 4 && s != 5) CHECK(seven_bass_slot(s, 1, swap, hc) == s);  // E A D G and 6 / 7 keep theirs
+    }
+  CHECK(seven_bass_slot(5, 1, 0, 1) == 4);  // the high C: a guitar's B string (column 4, not swapped in co-op)
+  CHECK(seven_bass_slot(5, 1, 0, 0) == 5);  // the setting off: a guitar's high e
+  CHECK(seven_bass_slot(5, 1, 1, 1) == 5);  // the song-wide swap already shows the stock column 4 in column 5
+  CHECK(seven_bass_slot(5, 1, 1, 0) == 5);
+  // the kinds of rs7string's three getters: the string lines (1, 2) and the notes (15, 16, 17)
+  for (int k = 0; k < 28; k++) CHECK(seven_bass_slot_kind(k) == (k == 1 || k == 2 || k == 15 || k == 16 || k == 17));
 }
 
 int main(void) {
+  test_bass_slot();
   test_kinds();
   test_ramp();
   test_swap(4);

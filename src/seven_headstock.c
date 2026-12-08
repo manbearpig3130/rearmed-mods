@@ -1,10 +1,11 @@
 // Seven-String Guitar (seven.h): the headstock part: a headstock with a tuning peg for each string of an extended
-// instrument: seven or eight on a guitar, five or six on a bass. Ported from rs7string (github.com/SomeeName/rs7string,
-// MIT, by SomeeName; now RS Extended Range): src/features/headstock (assetload*, hsbuild*, headstockread, hooks_width,
-// the models' half of hooks*), its ARCHITECTURE section 5 ("Headstock model", "Peg and knob tint"). The models' data
-// is rs7string's: data/rs7string/headstock (its data/headstock, MIT, with its LICENSE.md), compiled into the library
-// gzipped and unpacked when the models are built, each checked against rs7string's SHA-256 of it. The pure part (the
-// program's interpreter, the frames' names, the wood, the width's matrix) is seven_headstock_build.c.
+// instrument: seven or eight on a guitar, five or six on a bass. Ported from rs7string
+// (github.com/SomeeName/rs-extended-range, MIT, by SomeeName; now RS Extended Range): src/features/headstock
+// (assetload*, hsbuild*, headstockread, hooks_width, the models' half of hooks*), its ARCHITECTURE section 5
+// ("Headstock model", "Peg and knob tint"). The models' data is rs7string's: data/rs7string/headstock (its
+// data/headstock, MIT, with its LICENSE.md), compiled into the library gzipped and unpacked when the models are built,
+// each checked against rs7string's SHA-256 of it. The pure part (the program's interpreter, the frames' names, the
+// wood, the width's matrix) is seven_headstock_build.c.
 //
 // The models. rs7string's brandless in-line headstocks ("Facet") are not shipped as .nif files: rs7string ships four
 // copy/insert programs (RSXRH1: hex text; a version, the SHA-256 of the two game files it is made from, then each output

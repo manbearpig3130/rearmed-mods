@@ -42,8 +42,9 @@ not made or endorsed by the RSMods team, and not affiliated with Ubisoft. Rocksm
   too, for its hook points on the tone change and a song list's name.
 - Seven-String Guitar, Plain Packages and Nashville Numbers need RS Re-ARMed's edits and mid points: in Learn & Play
   from 1.12.0, on the Mac from 1.13.0; with an older one they stay off. RS Extended Range's native charts, 8-string
-  guitars, 5/6-string bass, local co-op and the spacing keys need RS Re-ARMed 1.21.0, released with this
-  library: with 1.20.0 or older those parts stay off and the log names what is missing. That RS Re-ARMed moved the
+  guitars, 5/6-string bass, local co-op and the spacing keys need RS Re-ARMed 1.21.0: with 1.20.0 or older those
+  parts stay off and the log names what is missing. Extended tones (Tone_E to Tone_Z) need RS Re-ARMed 1.22.0,
+  released with this library. That RS Re-ARMed moved the
   added strings' lines into a group of their own (`seven_line`), so rearmed-mods 0.18.0 and older lose those lines
   on it: update both together.
 - Pitch Shifter needs RS Re-ARMed's hook point on the guitar input: the Mac edition has it, Learn & Play from the RS
@@ -544,7 +545,12 @@ What each mod does, its settings, and how it differs from RSMods on Windows.
   * Bass with five or six strings (a low B, and a high C): the bass gets the extra strings, in the same places, with
     its own tuning names, tuner, scoring and headstock. A four-string bass is the game's own. In local co-op the
     guitar and the bass each have their own arrangement's strings: a guitar with 7 and a bass with 5 play together,
-    each with their own notes, tuner and scoring.
+    each with their own notes, tuner and scoring. The bass's low B has the grey of the seventh string and a six-string
+    bass's high C the green of a guitar's B string (`bass_high_c_b`), in its tuner before the song too; with a guitar
+    in the song (co-op) the bass's notes and strings get them per player, and the guitar keeps its own B string's
+    color. In Emulated Bass (a bass arrangement played on a guitar) the colors are the bass's too, while the extra
+    strings are scored only on a bass. The low B and the high C bend like the E and the G next to them, and the finger
+    markers' barres go by the bass's strings' order (the low B lowest) at its own string gap.
   * Native charts: RS Extended Range's native N-string format (`*_rsxr_p.psarc`, a plain PSARC with the magic `PSXR`;
     manifests with `"ExtendedRange"` and a positional `Tuning`; charts whose body starts `SNXR`) is read: while the
     game loads a package, its manifests and its charts are translated to the form the unit reads. Plain Packages comes
@@ -553,6 +559,17 @@ What each mod does, its settings, and how it differs from RSMods on Windows.
     listed. The mods' own readers (song lists, the key finder, Extended Range, Tone Host, Song Stems) read them too, and
     the form Song Bridge serves a native package in (its table and charts encrypted). On the Mac the game lists
     `*_m.psarc` only, so a native package needs that name there.
+  * Extended tones: a chart whose manifest names more tones than the game's five (Base, A to D), up to
+    `Tone_E` to `Tone_Z`, changes to them where its tone changes say so. For such an arrangement the mod plays every
+    change itself, the stock four too, through the game's own tone apply, and again where the game sets the tone
+    anew (a seek, the pause menu's tuner); a profile's custom tone for a slot (`LAS_ToneCustomData_ToneE`..) takes its
+    place as it does for A to D. Arrangements with only the stock tones are left to the game. A port of RS Extended
+    Range's tones (1.0.0-beta.7); its Tone Plan editor isn't here. It needs RS Re-ARMed 1.22.0 (its mid points
+    `seven_tone_*`, and in Learn & Play the call `rc_call_name_regs`); with an older one the part stays off and the
+    log says so. Tone Host follows A to D only. Run in the game tests on both editions (2026-12-03, `tones`): a
+    made-up Lead naming Tone_A to Tone_F, with eight changes among them: Tone_E and Tone_F registered, every change
+    applied in order, and Tone_E applied again after the pause menu's tuner. Not checked yet: hearing it with a
+    guitar, a profile's custom tone for E to Z, and a second player in co-op.
   * `SevenString`, `[Seven String]` `string6_N` and `string6_CB` (the low B's color, normal and colorblind; empty: light
     grey), `string7_N` and `string7_CB` (the eighth string's, empty: pink, FF66CC; upstream's `string7_color`),
     `ExtendedRangeColor` (on: with Extended Range Support on, its low string color), `ChordWideMisses`
@@ -563,16 +580,18 @@ What each mod does, its settings, and how it differs from RSMods on Windows.
     headstock's pegs), `string7_line` (1; 0: the added strings of every extended instrument aren't drawn, their lanes,
     notes and detection stay, and they're kept out of the sections' dimming; read at the start), `diagrams7` (1: the chord book's
     seventh row; read at the start), `lowrange` (1: the tuner hears the lowest string of an extended guitar or bass, and
-    no wrong-instrument warning in 7-string Drop A, A Standard and G Standard). Other values than those are logged, and
-    the key takes its default.
-    The app's Seven-String page sets them. The colors and `lowrange` change while the game runs (the file is read
+    no wrong-instrument warning in 7-string Drop A, A Standard and G Standard), `bass_high_c_b` (1: a six-string bass's
+    high C in a guitar's B string color, green unless RSMods changes it; 0: the high e's purple, as before 0.21). Other
+    values than those are logged, and the key takes its default.
+    The app's Seven-String page sets them. The colors, `bass_high_c_b` and `lowrange` change while the game runs (the file is read
     again every half second), a spacing with the next instrument the game builds (a song for another instrument or
     string count), the switch, `string7_line`, `diagrams7` and the headstock's keys from the next start.
-  * A port of [rs7string](https://github.com/SomeeName/rs7string) by SomeeName, which patches the running Windows game.
-    Here the same changes are built into RS Re-ARMed as edits and mid points, and the library switches them on when the
-    game starts: in Learn & Play from RS Re-ARMed 1.12.0, on the Mac from 1.13.0. The chord diagrams and the headstock are built at
-    each start from your own game files by rs7string's recipes and programs (`data/rs7string`, checked against their
-    hashes); the three rebuilt menu files go in the game folder's `Update` folder (`rearmed-mods-<name>.gfx`).
+  * A port of [rs7string](https://github.com/SomeeName/rs-extended-range) by SomeeName, which patches the running
+    Windows game. Here the same changes are built into RS Re-ARMed as edits and mid points, and the library switches
+    them on when the game starts: in Learn & Play from RS Re-ARMed 1.12.0, on the Mac from 1.13.0. The chord diagrams
+    and the headstock are built at each start from your own game files by rs7string's recipes and programs
+    (`data/rs7string`, checked against their hashes); the three rebuilt menu files go in the game folder's `Update`
+    folder (`rearmed-mods-<name>.gfx`).
   * Checked in Learn & Play with DotCharter's Ave Mujica chart: seven strings, chord frames over the low B, and
     B STANDARD 7STR in the song list, on the song's page and in the tuner; a six-string song plays as before. Played with
     a guitar (2026-11-09): it works, with the song's chord diagrams and the seven-peg headstock shown.
@@ -583,7 +602,7 @@ What each mod does, its settings, and how it differs from RSMods on Windows.
     one by one. A chart published for Windows (`_p.psarc`) has to be converted to a Mac archive (`_m.psarc`:
     the song files' and audio's folders, and a stock package's song files encrypted with the Mac's key) before the Mac
     game lists it; RS Re-ARMed and these mods have no converter for that. A native package keeps its charts plain
-    (`_rsxr_m.psarc`, the magic `PSXR` kept): a rocksmithconvert change, not released yet, converts one so.
+    (`_rsxr_m.psarc`, the magic `PSXR` kept): rocksmithconvert 3.1.0 converts one so.
   * Different: all or nothing, as in rs7string: a part that can't start leaves the guitar with six strings, and the log
     says why. rs7string's switches for its other code paths aren't here; its defaults are the behaviour. On the Mac the
     game's list of a chord's expected notes keeps six entries, where Learn & Play's holds eight: a chord of seven or eight
@@ -602,11 +621,11 @@ What each mod does, its settings, and how it differs from RSMods on Windows.
   * Not checked in the game yet: a six-string bass (no chart was at hand), local co-op with two inputs, and the
     spacing keys' look. Each part that needs a mid point or edit an older RS Re-ARMed lacks stays off alone, and the
     log names the point.
-  * Known limits, as upstream's: in co-op with a guitar and a bass, the bass's low B's glow, fret wires and scale
-    markers use the guitar's B color; a rare wrong tail color on a six-string bass in Riff Repeater; co-op setups made
-    back to back within five seconds. Not upstream's: the finger markers' barres of a 5/6-string bass go by its slots,
-    not its strings' order (a barre over the low B and the E is drawn from the E up); with a guitar `spacing_*`, a barre
-    marker of up to six strings keeps the stock length. Parts the Mac can't have are named in the log (`unsupported` in
+  * Known limits, as upstream's: in co-op with a guitar and a bass, the bass's low B's glow, fret wires, scale markers
+    and chord diagram dots use the guitar's B color, and the high C's its high e color (only notes and strings are per
+    player; on the Mac the chord diagram follows the first player's instrument); a rare wrong tail color on a six-string bass
+    in Riff Repeater; co-op setups made back to back within five seconds. Not upstream's: with a guitar `spacing_*`, a
+    barre marker of up to six strings keeps the stock length. Parts the Mac can't have are named in the log (`unsupported` in
     RS Re-ARMed's `mids.map`).
   * Songs with more than five arrangements: not this unit's, but RS Re-ARMed's own fix (`RS_MODS_ARRANGEMENTS`): the
     Learn a Song page of the original game crashes on them; with the fix its other arrangements scroll, four at a
@@ -832,8 +851,9 @@ SHA-256 in `STEMS_MODEL_SHA256`. A release build made by hand takes the model fr
   everyone who contributed: the features, their design, the settings and the default keys.
 - [RS Re-ARMed](https://github.com/bbelgg/rs-rearmed): the Mac build these mods run in, and its runtime headers in
   `include/rs-rearmed` (MIT).
-- [RS Extended Range](https://github.com/SomeeName/rs7string) (formerly rs7string) by SomeeName (MIT): Seven-String
-  Guitar and Plain Packages, their design, and the chord diagram recipes and headstock programs in `data/rs7string`.
+- [RS Extended Range](https://github.com/SomeeName/rs-extended-range) (formerly rs7string) by SomeeName (MIT):
+  Seven-String Guitar and Plain Packages, their design, and the chord diagram recipes and headstock programs in
+  `data/rs7string`.
 - [Demucs](https://github.com/facebookresearch/demucs) by Alexandre Défossez, Meta AI (MIT): Song Stems' separation, its
   model `htdemucs_6s` and the network `stems/convert` rewrites for the Neural Engine.
 - [RocksmithAudioBridge](https://github.com/Cheesewizard/RocksmithAudioBridge) by Cheesewizard (MIT): the idea of

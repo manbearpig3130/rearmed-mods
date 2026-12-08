@@ -1,6 +1,6 @@
 // Seven-String Guitar (seven.h): the chdetect part, a chord with a low B detected and scored. After rs7string's
-// native N-slot chord detection (github.com/SomeeName/rs7string, MIT, by SomeeName: src/features/nslot, its match.cpp
-// "nsmatch", tracker.cpp and hooks; ARCHITECTURE section 7).
+// native N-slot chord detection (github.com/SomeeName/rs-extended-range, MIT, by SomeeName: src/features/nslot, its
+// match.cpp "nsmatch", tracker.cpp and hooks; ARCHITECTURE section 7).
 //
 // A chord's targets are an int32[8] (strings 0-7, -1 none) wherever the game's matcher, Play_Matcher_DetectChord, is
 // reached: the note judge's requests, the Lua binding, the whole-chord tracker and the eval wrappers widen their arrays

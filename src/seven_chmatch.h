@@ -1,5 +1,5 @@
 // Seven-String Guitar (seven.h): two rules of the chord matcher, pure logic. Ported from rs7string
-// (github.com/SomeeName/rs7string, MIT, by SomeeName): src/features/nslot/match.cpp (LowChord, TableRow) as of
+// (github.com/SomeeName/rs-extended-range, MIT, by SomeeName): src/features/nslot/match.cpp (LowChord, TableRow) as of
 // 1.0.0-beta.6. Used by seven_chdetect.c; tests/test_seven_chmatch.c runs it.
 #ifndef RS_SEVEN_CHMATCH_H
 #define RS_SEVEN_CHMATCH_H

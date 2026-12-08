@@ -1,7 +1,7 @@
 // Plain packages: unencrypted song archives, as DotCharter writes its 7-string charts (a .psarc whose table of
 // contents is not encrypted, song files with flags 1: compressed, not encrypted), load as the encrypted ones do. After
-// rs7string's plain PSARC unit (github.com/SomeeName/rs7string, MIT, by SomeeName: src/features/psarc), which does what
-// the CDLC enabler's plain PSARC build did.
+// rs7string's plain PSARC unit (github.com/SomeeName/rs-extended-range, MIT, by SomeeName: src/features/psarc), which
+// does what the CDLC enabler's plain PSARC build did.
 //
 // A unit of its own, beside the Seven-String Guitar: any custom song can come plain, and a 7-string chart can come
 // encrypted. [Toggle Switches] PlainPackages = on in RSMods.ini, read once at the start: the edits go on before the

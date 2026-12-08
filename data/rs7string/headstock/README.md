@@ -1,9 +1,9 @@
 # Headstock programs
 
-rs7string's four headstock programs (github.com/SomeeName/rs7string, now RS Extended Range, `data/headstock/` at
-v1.0.0-beta.6, MIT: LICENSE.md here), gzipped (`gzip -9 -n`). Seven-String Guitar's headstock (`src/seven_headstock.c`)
-compiles them in with `#embed` and unpacks them when it builds the models, each checked against rs7string's size and
-SHA-256 of it:
+rs7string's four headstock programs (github.com/SomeeName/rs-extended-range, now RS Extended Range, `data/headstock/` at
+v1.0.0-beta.6, unchanged in v1.0.0-beta.7, MIT: LICENSE.md here), gzipped (`gzip -9 -n`). Seven-String Guitar's
+headstock (`src/seven_headstock.c`) compiles them in with `#embed` and unpacks them when it builds the models, each
+checked against rs7string's size and SHA-256 of it:
 
 | File | Made from (the player's own game files) | Unpacked | SHA-256 of the unpacked file |
 |---|---|---|---|

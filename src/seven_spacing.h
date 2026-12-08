@@ -1,5 +1,6 @@
-// Seven-String Guitar (seven.h): the string spacing. After rs7string's spacing feature (github.com/SomeeName/rs7string,
-// MIT, by SomeeName: src/features/spacing, [neck] spacing_guitar7 / spacing_guitar8).
+// Seven-String Guitar (seven.h): the string spacing. After rs7string's spacing feature
+// (github.com/SomeeName/rs-extended-range, MIT, by SomeeName: src/features/spacing, [neck] spacing_guitar7 /
+// spacing_guitar8).
 //
 // A guitar built with 7 or 8 strings can have its own string spacing (the settings' spacing_guitar7 / spacing_guitar8,
 // the distance between two strings in the game's units; stock is 1.608). The game's attach points of strings 0-5

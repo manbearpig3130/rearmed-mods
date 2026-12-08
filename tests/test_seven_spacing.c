@@ -158,5 +158,11 @@ int main(void) {
   }
   CHECK(seven_extra_models_end(8, 7) == 7 && seven_extra_models_end(7, 0) == 6 && seven_extra_models_end(9, 9) == 8);
   CHECK(seven_shown_count(0, 0, 0) == 6);  // no build count yet: the game's six
+  // the tuner camera's pan (TF2): a right-handed 7/8-string guitar or 5/6-string bass; never left-handed or stock
+  for (int n = 4; n <= 8; n++) {
+    CHECK(seven_tuner_pans(n, 0, 0) == (n == 7 || n == 8));
+    CHECK(seven_tuner_pans(n, 1, 0) == (n == 5 || n == 6));
+    CHECK(!seven_tuner_pans(n, 0, 1) && !seven_tuner_pans(n, 1, 1));
+  }
   return check_done("test_seven_spacing");
 }

@@ -1,6 +1,6 @@
 // Seven-String Guitar (seven.h): the names part, a 7-string tuning's name ("B Standard 7Str"). A port of rs7string's
-// tuning names (github.com/SomeeName/rs7string, MIT, by SomeeName: src/features/tuner/tuningname.cpp, hooks_names.cpp
-// and hooks_wrap.cpp; docs/ARCHITECTURE.md section 8, its issue #15).
+// tuning names (github.com/SomeeName/rs-extended-range, MIT, by SomeeName: src/features/tuner/tuningname.cpp,
+// hooks_names.cpp and hooks_wrap.cpp; docs/ARCHITECTURE.md section 8, its issue #15).
 //
 // The game names a tuning by matching string0..5 of the arrangement's manifest Tuning against the six offsets of the
 // tuning definitions it has. A 7-string arrangement (the manifest key Rs7String6, the low B's offset) has six offsets
@@ -23,6 +23,13 @@
 // 5/6-string bass (the keys Rs7String4, and Rs7String5 for six) is named by its low B: "B Standard 5Str" for BEADG
 // and BEADGC (rs7string's NameBass, SuffixN), the six stock offsets of its Tuning carrying all its strings.
 //
+// The song list sorts and groups its rows by a sum and a key of the six offsets, and its tuning filter compares them
+// with six-string tunings (rs7string 1.0.0-beta.7, issue #327; seven_tuning_sort.h): TSUM, the function that writes a
+// row's sum and key, has an extended chart's moved into groups of their own after the stock ones (its entry reads the
+// Tuning, which the function releases, its return moves them); TFLT, after the filter's compare, makes an extended
+// chart match no six-string entry (only ANY TUNING, which doesn't ask, shows it). Both follow TuningNames, as
+// rs7string's do, and need the RS Re-ARMed mid points seven_tsum, seven_tsum_ret and seven_tflt (else the game's).
+//
 // A call's entry and its return are tied by the stack pointer, which is the same at both (TU's frame pointer is 4
 // below it): a few calls a thread, which the game's threads don't share. The texts are written into the game's
 // strings as the game's own are: in their own buffer when it fits, else in one of the game's allocator (efd_alloc), the
@@ -37,6 +44,7 @@
 
 #include "seven.h"
 #include "seven_tuning_names.h"
+#include "seven_tuning_sort.h"
 
 #define TEXT_MAX 1024  // a game string read or written here, in bytes
 #define AFFIX_MAX 31   // the mark's prefix and suffix, ASCII
@@ -487,6 +495,74 @@ static void on_tn_ret_custom(rc_mid_frame *f, void *user) {
   tn_rename(f, SEVEN_VAL(f, "out"), SEVEN_VAL(f, "offsets"));
 }
 
+// ---- TSUM / TFLT: the song list's sort and filter by tuning
+typedef struct {
+  uint64_t sp;  // 0: free
+  uint8_t *sum, *key;
+  uint32_t packed;
+} sort_call;
+static __thread sort_call t_ts[CALLS];
+static __thread unsigned t_ts_next;
+static int g_sort_on;  // its three points were taken
+static int g_sort_logs = 12;
+
+// Its entry: an extended chart's classification, before the game releases the Tuning
+static void on_tsum(rc_mid_frame *f, void *user) {
+  if (!seven_on || !g_cfg.on || !g_sort_on) return;
+  const uint64_t sp = SEVEN_GET(f, "sp");
+  uint8_t *tuning = PTR(f, "tuning"), *sum = PTR(f, "sum"), *key = PTR(f, "key");
+  for (int i = 0; i < CALLS; i++)
+    if (t_ts[i].sp == sp) t_ts[i].sp = 0;
+  int t[8] = {0};
+  uint32_t packed;
+  if (!tuning || !sum || !key || !(packed = seven_sort_of(read_extended(tuning, t), t))) return;
+  sort_call *c = NULL;
+  for (int i = 0; i < CALLS && !c; i++)
+    if (!t_ts[i].sp) c = &t_ts[i];
+  if (!c) c = &t_ts[t_ts_next++ % CALLS];
+  *c = (sort_call){sp, sum, key, packed};
+}
+
+// Its return: the row's sum and key moved
+static void on_tsum_ret(rc_mid_frame *f, void *user) {
+  if (!seven_on || !g_cfg.on || !g_sort_on) return;
+  const uint64_t sp = SEVEN_GET(f, "sp");
+  sort_call c = {0};
+  for (int i = 0; i < CALLS; i++)
+    if (t_ts[i].sp == sp) {
+      c = t_ts[i];
+      t_ts[i].sp = 0;
+    }
+  if (!c.sp) return;
+  const int stock = RC_LD(int32_t, c.sum), moved = seven_sort_sum(c.packed, stock);
+  char key0[TEXT_MAX], key[TEXT_MAX];
+  read_text(c.key, key0, sizeof key0);
+  // The sum and the key move together: a key that can't be read (a stock one is never empty) or extended leaves the
+  // row as the game wrote it, rather than in an extended group under a stock key or with a key built from nothing
+  if (!key0[0] || !seven_sort_key(key, sizeof key, c.packed, key0)) return;
+  RC_ST(int32_t, c.sum, moved);
+  if (strcmp(key, key0)) put_text(c.key, key);
+  if (g_sort_logs > 0) {
+    g_sort_logs--;
+    // its own budget, not nlog's: a list of many extended charts leaves the names' lines theirs
+    rsm_log("seven-string: names: the song list's sort: kind %u, sum %d -> %d, key \"%s\" -> \"%s\"",
+            seven_sort_kind(c.packed), stock, moved, key0, key);
+  }
+}
+
+// After the filter's compare: an extended chart differs from every six-string entry (AL 1)
+static void on_tflt(rc_mid_frame *f, void *user) {
+  if (!seven_on || !g_cfg.on || !g_sort_on || (uint8_t)SEVEN_GET(f, "differ")) return;
+  uint8_t *tuning = PTR(f, "tuning");
+  int t[8] = {0}, count;
+  if (!tuning || !(count = read_extended(tuning, t))) return;
+  SEVEN_SET(f, "differ", 1);
+  static int told;
+  if (!told++)
+    rsm_log("seven-string: names: the tuning filter: a %d-string chart matches no six-string tuning (shown under ANY "
+            "TUNING)", count);
+}
+
 int seven_names_init(void) {
   seven_names_build();
   static const struct {
@@ -498,6 +574,10 @@ int seven_names_init(void) {
   };
   for (size_t k = 0; k < sizeof points / sizeof *points; k++)
     if (seven_mid(points[k].name, points[k].fn)) return -1;
+  static const struct seven_point sort_points[] = {
+      {"seven_tsum", on_tsum, 0}, {"seven_tsum_ret", on_tsum_ret, 0}, {"seven_tflt", on_tflt, 0}};
+  g_sort_on = seven_mids_optional("the song list's sort and filter by tuning", sort_points,
+                                  (int)(sizeof sort_points / sizeof *sort_points));
 
   static const char keys[] = "Rs7String6\0Rs7String7\0Rs7String4\0Rs7String5\0CentOffset\0string0\0string1\0string2\0string3\0string4\0string5";
   char *mem = rc_guest_alloc(sizeof keys);

@@ -1,8 +1,8 @@
 // Seven-String Guitar (seven_headstock.c): the pure part of the headstock, no game memory and no game address: the
 // copy/insert program (RSXRH1) that builds the headstock models from the player's own game files, the rules that name
 // the game's frames and the models' nodes, the wood brightness of a texture, and the width math. After rs7string
-// (github.com/SomeeName/rs7string, MIT, by SomeeName): src/features/headstock (hsbuild, assetload_paths, assetload_tex,
-// assetload_head.h, hooks_width). tests/test_seven_headstock.c.
+// (github.com/SomeeName/rs-extended-range, MIT, by SomeeName): src/features/headstock (hsbuild, assetload_paths,
+// assetload_tex, assetload_head.h, hooks_width). tests/test_seven_headstock.c.
 #ifndef RS_SEVEN_HEADSTOCK_BUILD_H
 #define RS_SEVEN_HEADSTOCK_BUILD_H
 #include <stddef.h>

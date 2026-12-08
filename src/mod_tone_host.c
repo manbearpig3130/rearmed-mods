@@ -22,6 +22,7 @@
 #include "rsmods.h"
 #include "rsmods_files.h"
 #include "rsmods_tuning.h"
+#include "fifo_writer.h"
 #include "song_plan.h"
 #include "stems_index.h"
 
@@ -63,13 +64,30 @@ static void start_host(void) {
 
 static int is_gear(const char *n) { return song_plan_is_gear(n); }
 
+// The host's FIFO: a line that goes in part has its rest sent before anything else (fifo_writer.h). Written from the
+// frame's tick and from the game's tone values, so under a lock.
+static fifo_writer g_fifo = {.fd = -1};
+static pthread_mutex_t g_fifo_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void close_fifo_locked(void) {
+  if (g_fd >= 0) close(g_fd);
+  g_fd = -1;
+  fifo_reset(&g_fifo, -1);
+}
+
+static void close_fifo(void) {
+  pthread_mutex_lock(&g_fifo_lock);
+  close_fifo_locked();
+  pthread_mutex_unlock(&g_fifo_lock);
+}
+
 // 0 when the host's FIFO is full and the text didn't go: for what is worth sending again
 static int send_text(const char *text, size_t n) {
-  if (g_fd < 0 || write(g_fd, text, n) >= 0) return 1;
-  if (errno == EAGAIN) return 0;
-  close(g_fd);
-  g_fd = -1;
-  return 1;
+  pthread_mutex_lock(&g_fifo_lock);
+  const int r = g_fd < 0 ? 1 : fifo_send(&g_fifo, text, n);
+  if (r < 0) close_fifo_locked();
+  pthread_mutex_unlock(&g_fifo_lock);
+  return r != 0;
 }
 
 static void send_fader(void) {
@@ -148,8 +166,7 @@ static void tick(void) {
       // ended now, as the game's tones come back: on its own the host would play on until it has missed the game's
       // lines for five seconds
       send_text("quit\n", 5);
-      close(g_fd);
-      g_fd = -1;
+      close_fifo();
     }
     give_back();
     return;
@@ -168,7 +185,11 @@ static void tick(void) {
   reap_starter();
   send_text("\n", 1);
   if (g_fd < 0) {
-    g_fd = open(g_path, O_WRONLY | O_NONBLOCK);  // fails with no reader: no host, no change
+    const int fd = open(g_path, O_WRONLY | O_NONBLOCK);  // fails with no reader: no host, no change
+    pthread_mutex_lock(&g_fifo_lock);
+    g_fd = fd;
+    fifo_reset(&g_fifo, fd);
+    pthread_mutex_unlock(&g_fifo_lock);
     if (g_fd >= 0) {
       rsm_log("tone host found");
       g_starts = 0;
@@ -189,17 +210,20 @@ static void tick(void) {
 // The game says a tone only as it changes, too late for a plug-in whose state takes half a second to load. But a loaded
 // song has its changes (sng_song_tones: a time and a slot each), and the arrangement's manifest has each slot's tone, so
 // the host gets both as the song loads: "plan SONG", a "plantone SLOT KNOB=VALUE ... @chain=GEAR,..." for each slot the song uses (0
-// Tone_Base, 1 to 4 Tone_A to Tone_D), "planat TIME:SLOT ..." and "planend". Which manifest: the song's arrangements
+// Tone_Base, 1 to 4 Tone_A to Tone_D), "planat TIME:SLOT ..." and "planend". A change to a slot past Tone_D (RS Extended
+// Range's Tone_E to Tone_Z, 1.0.0-beta.7) has no tone here and is passed over, as the game passes it over. Which manifest: the song's arrangements
 // whose levels are as many as the loaded song's and which have a tone in every slot its changes name. Where they differ in a slot the song uses, no plan: the host then
-// learns the song's changes as they come.
-enum { MAX_CHANGES = 128, PLAN_TEXT = 6 * SONG_PLAN_GEAR };
+// learns the song's changes as they come. The changes go in "planat" lines of at most PLAN_LINE bytes (the host adds
+// each to the plan): a FIFO takes a write of up to PIPE_BUF (512) whole, and no line holds the host's reader up. A song
+// of more than MAX_CHANGES has no plan either: a plan whose end is cut would have the host late at every later change.
+enum { MAX_CHANGES = 1024, PLAN_LINE = 400, PLAN_TEXT = 6 * SONG_PLAN_GEAR + MAX_CHANGES * 24 };
 static pthread_mutex_t g_plan_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_plan_wake = PTHREAD_COND_INITIALIZER;
 static struct {
   float at;
   int slot;
 } g_changes[MAX_CHANGES];
-static int g_nchanges, g_levels, g_song_value = -1;
+static int g_nchanges, g_all_changes, g_levels, g_song_value = -1;
 static unsigned g_loaded, g_planned;  // songs loaded, and the last one a plan was looked for
 static char g_plan[PLAN_TEXT];        // the lines to send, or ""
 static size_t g_plan_sent;
@@ -229,6 +253,7 @@ static void song_loaded(rc_mid_frame *f, void *user) {
     g_changes[g_nchanges].at = RC_LD(float, tones + i);
     g_changes[g_nchanges++].slot = RC_LD(int32_t, tones + i + 4) + 1;
   }
+  g_all_changes = (int)(bytes / 8 < 0x7fffffff ? bytes / 8 : 0x7fffffff);
   g_levels = (int)(level_bytes / (size_t)RC_OFF(sng_level_size));
   g_loaded++;
   pthread_cond_signal(&g_plan_wake);
@@ -248,10 +273,15 @@ static void make_plan(const char *song, const uint8_t key[32], char *out, size_t
   }
   const char *const archives[] = {path, "dlc/rs1compatibilitydlc_m.psarc", "dlc/rs1compatibilitydlc_p.psarc"};
   pthread_mutex_lock(&g_plan_lock);
-  int levels = g_levels, changes = g_nchanges, used[SONG_PLAN_SLOTS] = {1};
+  int levels = g_levels, changes = g_nchanges, all = g_all_changes, used[SONG_PLAN_SLOTS] = {1};
   static __typeof__(g_changes) ch;
   memcpy(ch, g_changes, sizeof ch);
   pthread_mutex_unlock(&g_plan_lock);
+  if (all > changes) {
+    fprintf(stderr, "[rsmods] tone host: no plan for %s: %d tone changes, more than a plan has (%d)\n", song, all,
+            MAX_CHANGES);
+    return;
+  }
   for (int i = 0; i < changes; i++)
     if (ch[i].slot > 0 && ch[i].slot < SONG_PLAN_SLOTS) used[ch[i].slot] = 1;
   // [0] the manifests whose levels are the loaded song's, [1] all of the song's, for a song where none says so
@@ -283,9 +313,14 @@ static void make_plan(const char *song, const uint8_t key[32], char *out, size_t
   size_t len = (size_t)snprintf(out, n, "plan %s\n", song);
   for (int s = 0; s < SONG_PLAN_SLOTS; s++)
     if (used[s] && *got[k].gear[s]) len += (size_t)snprintf(out + len, n - len, "plantone %d%s\n", s, got[k].gear[s]);
-  len += (size_t)snprintf(out + len, n - len, "planat");
-  for (int i = 0; i < changes && len + 32 < n; i++) len += (size_t)snprintf(out + len, n - len, " %.3f:%d", ch[i].at, ch[i].slot);
-  snprintf(out + len, n - len, "\nplanend\n");
+  static float at[MAX_CHANGES];
+  static int slot[MAX_CHANGES];
+  for (int i = 0; i < changes; i++) at[i] = ch[i].at, slot[i] = ch[i].slot;
+  if (!song_plan_changes(out, n, &len, at, slot, changes, PLAN_LINE)) {  // all of it or no plan
+    fprintf(stderr, "[rsmods] tone host: no plan for %s: its %d changes don't fit\n", song, changes);
+    *out = 0;
+    return;
+  }
   fprintf(stderr, "[rsmods] tone host: %s: a plan of %d changes, %d levels, from %d of its manifests%s\n", song, changes, levels,
           found[k], k ? " (none with as many levels)" : "");
 }

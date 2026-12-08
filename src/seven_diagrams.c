@@ -1,5 +1,5 @@
 // Seven-String Guitar (seven.h): the diagrams part, the chord book's, song panel's and lesson scene's chord diagrams
-// with a row for the seventh string. Ported from rs7string (github.com/SomeeName/rs7string, MIT, by SomeeName):
+// with a row for the seventh string. Ported from rs7string (github.com/SomeeName/rs-extended-range, MIT, by SomeeName):
 // src/features/diagrams (its ARCHITECTURE section 9) and its recipes data/chord-diagrams/*.rs7da (MIT, made by its
 // tools/diagram_patch.py).
 //

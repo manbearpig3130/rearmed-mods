@@ -58,7 +58,7 @@ SNAP_SECS = 3
 FAKE_NOTES = (40, 35, 30, 23, 21)
 FAKE_FALLBACK = "tone:39.88,silence"
 # Capabilities a case may need that this runner or the builds do not have yet (gt_cases: needs=...)
-NOT_DRIVEN = {"coop_route"}
+NOT_DRIVEN = set()
 
 
 def fake_input(root):
@@ -333,6 +333,8 @@ class Session:
         env = self.inst.env(gd, fifo, snap_dir, self.runner.keyfifo, self.extra_env)
         if self.inst.edition == "lp":
             env["LP_LOG_TO"] = log
+        # a log of this start's own: an earlier start's mode=block line says nothing of this game's guard
+        env["RS_NETGUARD_LOG"] = os.path.join(gd, "netguard.log" if n == 1 else "netguard-%d.log" % n)
         spec = {"exe": self.inst.exe, "args": self.inst.launch.get("args", []), "cwd": self.inst.cwd, "env": env,
                 "fifo": fifo, "log": log}
         with open(os.path.join(gd, "launch-%d.json" % n), "w") as f:
@@ -541,6 +543,7 @@ class Runner:
         self.session = None
         self.case_run = None
         self.case_deadline = None
+        self.stop = False  # --stop-on-fail: a case failed, no more groups or editions
         self.results = {}
         self.sessions = {}
         self.builds = None
@@ -672,6 +675,8 @@ class Runner:
                                               or "nothing"))
         groups = self.plan(cases, edition)
         for gi, g in enumerate(groups):
+            if self.stop:
+                break
             if g["key"] == ("skipped",):
                 for c in g["cases"]:
                     res.append(self.not_run(c, edition, self.skip_reason(c, edition)))
@@ -707,7 +712,7 @@ class Runner:
                                                                                          g["start_ini"].items()},
                     "charts": [], "starts": s.starts, "cases": [c.name for c in g["cases"]]}
         self.sessions[inst.edition].append(rec_sess)
-        # the installs are another run's while it holds the lock (setup.py empties dlc/gametest): the charts and the
+        # the installs are another run's while it holds the lock (place_charts empties dlc/gametest): the charts and the
         # settings go in only once the lock is ours
         self.lock.acquire()
         try:
@@ -730,12 +735,21 @@ class Runner:
                         res.append(self.case_result(c, inst.edition, None, "FAIL", 0.0,
                                                     why="the game did not reach the main menu: %s" % e2))
                     return
-            for c in g["cases"]:
+            for i, c in enumerate(g["cases"]):
                 if s.game is None or not s.game.alive():
                     s.close()
-                    s.start()
+                    try:
+                        s.start()
+                    except Stuck as e:  # the group's other cases can't run either: each a FAIL, the run goes on
+                        for c2 in g["cases"][i:]:
+                            res.append(self.case_result(c2, inst.edition, None, "FAIL", 0.0,
+                                                        why="the game did not start again: %s" % e))
+                        if not self.args.keep_going:
+                            self.stop = True
+                        return
                 res.append(self.run_case(inst, s, c, base, g))
                 if not self.args.keep_going and res[-1]["status"] == "FAIL":
+                    self.stop = True
                     break
         finally:
             self.case_run = None
@@ -749,15 +763,17 @@ class Runner:
         cr = CaseRun(self, s, case, inst.edition, case_dir)
         say("  %s: %s" % (case.name, case.doc))
         text = ini_text(base, C.TEST_BASE, g["start_ini"], case.ini)
-        cr.begin()  # before the settings change: the mods' lines about it are the case's
-        self.apply_ini(s, inst, text)
         with open(os.path.join(case_dir, "RSMods.ini"), "w") as f:
             f.write(text)
         cr.t0 = time.time()
-        self.case_run = cr
-        self.case_deadline = time.time() + case.timeout
         error = where = None
         try:
+            # in the try: a game that ends during the settings change fails this case, not the run
+            cr.begin()  # before the settings change: the mods' lines about it are the case's
+            self.apply_ini(s, inst, text)
+            cr.t0 = time.time()
+            self.case_run = cr
+            self.case_deadline = time.time() + case.timeout
             case.route(cr)
         except GameEnded as e:
             error, where = str(e), e.where
@@ -967,6 +983,8 @@ def main(argv=None):
         os.makedirs(runner.run_dir, exist_ok=True)
         say("run %s (%s, %s)" % (runner.run_dir, a.suite if not a.case else "cases", a.builds))
         for ed in editions:
+            if runner.stop:
+                break
             te = time.time()
             runner.run_edition(ed, cases)
             runner.sessions[ed + "_time"] = round(time.time() - te, 1)

@@ -344,7 +344,7 @@ enum Catalog {
             "string6_N": "", "string6_CB": "", "ExtendedRangeColor": "on", "ChordWideMisses": "2", "TuningNames": "on",
             "TuningNamePrefix": "", "TuningNameSuffix": "7Str", "Headstock7": "on", "Headstock7Wood": "0.6",
             "string7_N": "", "string7_CB": "", "spacing_guitar7": "", "spacing_guitar8": "", "spacing_bass5": "",
-            "spacing_bass6": "", "string7_line": "1", "diagrams7": "1", "lowrange": "1",
+            "spacing_bass6": "", "string7_line": "1", "diagrams7": "1", "lowrange": "1", "bass_high_c_b": "1",
         ],
         Section.defaultTones: [
             "Rhythm": "", "Lead": "", "Bass": "", "TempleOfBends": "", "ScaleWarriors": "", "StringSkipSaloon": "",

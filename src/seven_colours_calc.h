@@ -1,6 +1,6 @@
 // Seven-String Guitar (seven.h): the colours part's arithmetic, without the game (tests/test_seven_colours.c): the
 // kinds of a string made from its colour, and the note ramp's lines of strings 6 and 7 (rs7string's model/stringcolour
-// and Rs7_Recolor, github.com/SomeeName/rs7string, MIT, by SomeeName).
+// and Rs7_Recolor, github.com/SomeeName/rs-extended-range, MIT, by SomeeName).
 #ifndef RS_SEVEN_COLOURS_CALC_H
 #define RS_SEVEN_COLOURS_CALC_H
 

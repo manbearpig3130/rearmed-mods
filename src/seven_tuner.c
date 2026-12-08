@@ -1,5 +1,5 @@
 // Seven-String Guitar (seven.h): the tuner part, the tuner over eight slots with the low B first. A port of rs7string's
-// native 8-slot tuner session (github.com/SomeeName/rs7string, MIT, by SomeeName: src/features/tuner, its
+// native 8-slot tuner session (github.com/SomeeName/rs-extended-range, MIT, by SomeeName: src/features/tuner, its
 // tools/gen_tuner8s.py and gen_tuner8.py; docs/ARCHITECTURE.md sections 5 and 8).
 //
 // The session (UI_PlayerTuner) grows (380h bytes on Learn & Play, 458h on the Mac) and its per-string arrays have a
@@ -24,7 +24,7 @@
 //                     the first string of the order)
 //   single reads      TS8FIN (a letter), TS8NTI (the labels of strings 6 / 7), TS8SN1/SN2 (the tuned sound's note)
 //   low range         TS8SEL (the detector's lowest open note), W (the wrong-instrument threshold), for 7/8 strings
-//   others            LT1 (tuner letters on a 3+3 headstock), TF2 (the right-handed 7-string camera's pan)
+//   others            LT1 (tuner letters on a 3+3 headstock), TF2 (the right-handed camera's pan for a 7/8-string guitar or a 5/6-string bass)
 // rs7string's TS8PA / TS8PZ (Play_Tuning_ApplyToDetection running) are the pitch part's: it knows that call by its
 // return address.
 // Game thread only.
@@ -221,12 +221,20 @@ static void on_tk(rc_mid_frame *f, void *user) {
   SEVEN_SET(f, "offsets", (uintptr_t)offsets);
   SEVEN_SET(f, "eax", eax);
   SEVEN_SET(f, "edx", edx);
-  tuner_key *slot = NULL;
-  for (int i = 0; i < 4 && !slot; i++)
-    if (g_keys[i].offsets == offsets) slot = &g_keys[i];
-  for (int i = 0; i < 4 && !slot; i++)
-    if (!g_keys[i].offsets) slot = &g_keys[i];
-  if (!slot) slot = &g_keys[0];
+  // The tuner shows the low B before a song's setup decides it (rs7string's TK): an extended bass's target swaps it in,
+  // unless a guitar's was read within the second (co-op); a guitar's (or a stock bass's) swaps it out
+  static int guitar_seen;
+  static uint32_t guitar_ms;
+  const uint32_t now = seven_ms_of(rsm_now());
+  seven_bass_tuner_low_b(seven_tuner_low_b(k.bass4, guitar_seen, now - guitar_ms));
+  if (!k.bass4) {
+    guitar_seen = 1;
+    guitar_ms = now;
+  }
+  const void *keys[4];
+  for (int i = 0; i < 4; i++) keys[i] = g_keys[i].offsets;
+  static unsigned next;
+  tuner_key *slot = &g_keys[seven_table_slot(keys, 4, offsets, &next)];
   if (slot->offsets != k.offsets || slot->found != k.found || slot->t6 != k.t6 || slot->found7 != k.found7 ||
       slot->t7 != k.t7 || slot->bass4 != k.bass4 || slot->bass5 != k.bass5)
     tlog("target tuning read into %p: %s", (void *)offsets,
@@ -521,15 +529,18 @@ static void on_lt1(rc_mid_frame *f, void *user) {
 // towards the tip (rs7string's value, tested in game for 7 and 8 pegs). Left-handed views have room (mirrored
 // framing), and so does the other offset table (the song's own view, not this point). The point is at the start of the
 // overview table's path, where the camera's y has the pose's own value; the table's offset is added after it, as in
-// rs7string's, which subtracts after the add. A bass is not widened here.
+// rs7string's, which subtracts after the add. A 5/6-string bass on its in-line model too (rs7string's since 2026-10-31:
+// the 6-string's high C peg was cut off): seven_tuner_pans.
 #define TF2_PAN 6.0f
 
 static void on_tf2(rc_mid_frame *f, void *user) {
   if (!seven_on) return;
   const uint8_t *s = PTR(f, "session");
-  if (!s || SEVEN_GET(f, "lefty")) return;
+  if (!s) return;
   void *guitar = rc_mod_ptr(FIELD(s, player_tuner_guitar));
-  if (!guitar || seven_strings_count(guitar) < 7) return;
+  if (!guitar || !seven_tuner_pans(seven_strings_count(guitar), seven_strings_guitar_is_bass(guitar),
+                                   (int)SEVEN_GET(f, "lefty")))
+    return;
   SEVEN_SETF(f, "y", SEVEN_GETF(f, "y") - TF2_PAN);
 }
 

@@ -1,6 +1,7 @@
 // Seven-String Guitar (seven.h): the native N-string format, read. Ported from rs7string 1.0.0-beta.5/6
-// (github.com/SomeeName/rs7string, MIT, by SomeeName): src/model/nativesng and nativemanifest (the converters) and
-// src/features/native/hooks.cpp (the three hooks); the format is docs/release/NATIVE-FORMAT.md there (seven_native.h).
+// (github.com/SomeeName/rs-extended-range, MIT, by SomeeName): src/model/nativesng and nativemanifest (the converters)
+// and src/features/native/hooks.cpp (the three hooks); the format is docs/release/NATIVE-FORMAT.md there
+// (seven_native.h).
 //
 // rs7string beta.5 reads a native package by translating it back, while the game loads it, to its internal form;
 // that form changed since the commit this port was made from (2edcf68), so what is written here is the old one, which

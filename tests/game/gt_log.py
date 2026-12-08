@@ -34,6 +34,9 @@ NETGUARD_BLOCK = re.compile(r"netguard pid=\d+ mode=block")
 AUTOLOAD = re.compile(r"^\[rsmods\] auto load profile: Enter")
 # rs-rearmed win-x86/app/lp_main.c (lp: the window is hidden: keyfifo can't give keys, docs/windows/TESTING.md)
 LP_HIDDEN = re.compile(r"^lp: the window is hidden")
+# rs-rearmed tools/ws7/recomp/overrides/mods/mods_shared.c:634  rs_mods_logf("player 2 on \"%s\"", name)  (Multiplayer:
+# player 2's profile has a saved input and gets its slot; RS_MODS_LOG=1)
+PLAYER2_INPUT = re.compile(r'^\[rs-mods\] player 2 on "(.*)"')
 
 # What no case may log. rs-rearmed win-x86/app/lp_main.c:364-375 (on_fault: "lp: signal %d: ..." and
 # "lp: stack (atos -l ...)"), rs-rearmed tools/ws7/recomp/runtime/rc32_hook.c:39,224 (a pointer outside guest
@@ -238,3 +241,31 @@ def read_events(path, start_offset=0):
         except ValueError:
             pass
     return out, start_offset + len(data)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# The test saves' profile list (LocalProfiles.json: "EVAS", a 20-byte header, then AES-256-ECB of zlib'd JSON;
+# rearmed-mods src/rsmods_profiles.c). The game lists the profiles in its order, the last saved first: entering a
+# profile saves it, Multiplayer saves both players (player 2 last).
+
+PROFILE_KEY = "728B369E24ED0134768511021812AFC0A3C25D02065F166B4BCC58CD2644F29E"  # RSMods' PCSaveKey
+
+
+def local_profiles(path):
+    """-> the profiles of a LocalProfiles.json, in its order ({PlayerName, UniqueID, LastModified, ...} each).
+    Raises OSError or ValueError when it can't be read."""
+    import subprocess
+    import zlib
+    with open(path, "rb") as f:
+        raw = f.read()
+    dec = subprocess.run(["openssl", "enc", "-d", "-aes-256-ecb", "-nopad", "-K", PROFILE_KEY],
+                         input=raw[20:], capture_output=True).stdout
+    try:
+        j = json.loads(zlib.decompressobj().decompress(dec).rstrip(b"\0").decode("utf-8"))
+    except zlib.error as e:
+        raise ValueError(str(e))
+    return j.get("Profiles", [])
+
+
+def profile_list_path(steam, account):
+    return os.path.join(steam, str(account), "221680", "remote", "LocalProfiles.json")

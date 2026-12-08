@@ -11,6 +11,9 @@ static int hold(seven_bend_hold *h, const void *note, int ok, float *v, float no
 }
 
 int main(void) {
+  // the added strings' bend direction: the low B the E's, the high C the G's; the stock four their own
+  CHECK(seven_bass_neighbour(4) == 0 && seven_bass_neighbour(5) == 3);
+  for (int s = 0; s < 4; s++) CHECK(seven_bass_neighbour(s) == s);
   // the song's strings need a bass block on a bass detector
   CHECK(seven_bass_song_strings(1, 1, 5, 2) == 5);
   CHECK(seven_bass_song_strings(1, 1, 6, 2) == 6);
@@ -19,6 +22,9 @@ int main(void) {
   CHECK(seven_bass_song_strings(1, 1, 5, 1) == 0);  // a guitar detector
   CHECK(seven_bass_song_strings(1, 1, 4, 2) == 0);
   CHECK(seven_bass_song_strings(1, 1, 7, 2) == 0);
+  CHECK(seven_bass_chart_strings(1, 1, 5) == 5 && seven_bass_chart_strings(1, 1, 6) == 6);  // any detector
+  CHECK(seven_bass_chart_strings(0, 1, 5) == 0 && seven_bass_chart_strings(1, 0, 7) == 0);
+  CHECK(seven_bass_chart_strings(1, 1, 4) == 0 && seven_bass_chart_strings(1, 1, 7) == 0);
 
   // extra bases and the lowest open note
   CHECK(seven_bass_extra_base(4, 5) == 23);
@@ -140,13 +146,13 @@ int main(void) {
   {
     int bass_det = 0, guitar_det = 0, third = 0;
     seven_bass_clear();
-    seven_bass_setup(&bass_det, SEVEN_DET_BASS, 6, 1000);
-    seven_bass_setup(&guitar_det, 1, 0, 1005);  // player 2's guitar right after: the bass keeps its mode
+    seven_bass_setup(&bass_det, SEVEN_DET_BASS, 6, 0, 1000);
+    seven_bass_setup(&guitar_det, 1, 0, 0, 1005);  // player 2's guitar right after: the bass keeps its mode
     CHECK(seven_bass_strings_of(&bass_det) == 6 && seven_bass_strings_of(&guitar_det) == 0);
     CHECK(seven_bass_max_strings() == 6 && seven_bass_any_guitar());
-    seven_bass_setup(&bass_det, SEVEN_DET_BASS, 5, 9000);  // next song, the bass player alone: the old setup goes
+    seven_bass_setup(&bass_det, SEVEN_DET_BASS, 5, 0, 9000);  // next song, the bass player alone: the old setup goes
     CHECK(seven_bass_strings_of(&bass_det) == 5 && !seven_bass_any_guitar());
-    seven_bass_setup(&bass_det, SEVEN_DET_BASS, 0, 9500);  // a stock bass on the same detector clears it
+    seven_bass_setup(&bass_det, SEVEN_DET_BASS, 0, 0, 9500);  // a stock bass on the same detector clears it
     CHECK(seven_bass_max_strings() == 0);
     seven_bass_clear();
     (void)third;

@@ -1,7 +1,7 @@
 // Seven-String Guitar (seven.h): the strings part, the guitar built with seven strings. Ported from rs7string
-// (github.com/SomeeName/rs7string, MIT, by SomeeName): src/features/clite (the string count as the guitar's build),
-// strings (the native GuitarStrings and its copied functions), string7 (the seventh string's look), headstock (the
-// native PegSet); its ARCHITECTURE sections 3, 4 and 5.
+// (github.com/SomeeName/rs-extended-range, MIT, by SomeeName): src/features/clite (the string count as the guitar's
+// build), strings (the native GuitarStrings and its copied functions), string7 (the seventh string's look), headstock
+// (the native PegSet); its ARCHITECTURE sections 3, 4 and 5.
 //
 // The string count is a property of the guitar's build. A guitar profile carries it (+0x38): its load writes player
 // 0's desired count there (seven_gkc), two profiles with different counts are not equal (seven_gke), so the game's
@@ -114,11 +114,16 @@ int seven_strings_active(const void *info) { return info ? U8(info, seven_info_a
 int seven_strings_loaded(const void *info) { return info ? U8(info, seven_info_loaded) : 0; }
 int seven_strings_info_is_bass(const void *info) { return info && RC_LD(int32_t, FIELD(info, instrument_type)) == 2; }
 int seven_strings_letter_inline(const void *info) { return seven_headstock_letter_inline(info); }
+int seven_strings_guitar_is_bass(const void *guitar) {
+  return seven_strings_info_is_bass(ptr_at(guitar, RC_OFF(guitar_info)));
+}
 
 // An InstrumentInfo's own counts from its build count (+0x0b), rs7string's RefreshCounts: loaded and active are the
 // build count (4 bass; 6 to 8), so the native loops load and show exactly the guitar's strings. perStringMode of
 // strings 6 and 7 (+0x38 / +0x3c) are string 0's: a string beside string 0 bends its way (rs7string's BD1-BD4; the
-// game's rule would give string 6 the high strings' mode).
+// game's rule would give string 6 the high strings' mode). A bass's low B and high C (+0x30 / +0x34) bend like the
+// string next to them, the E and the G (rs7string's RefreshCounts since beta.6: a stock bass never sets entries 4 / 5,
+// so the low B bent the wrong way).
 static int g_line = 1;  // string7_line: the added strings are loaded and shown (seven_strings_init)
 static void counts(uint8_t *info) {
   int c = seven_shown_count(U8(info, instrument_strings), seven_strings_info_is_bass(info), g_line);
@@ -127,6 +132,9 @@ static void counts(uint8_t *info) {
   uint8_t *mode = FIELD(info, instrument_string_mode);
   uint32_t mode0 = RC_LD(uint32_t, mode);
   for (int s = SEVEN_STOCK; s < SEVEN_CAPACITY; s++) RC_ST(uint32_t, mode + 4 * s, mode0);
+  if (seven_strings_info_is_bass(info))
+    for (int s = SEVEN_BASS_STOCK, n = U8(info, instrument_strings); s < n && s < SEVEN_STOCK; s++)
+      RC_ST(uint32_t, mode + 4 * s, RC_LD(uint32_t, mode + 4 * seven_bass_neighbour(s)));
 }
 
 // ---- C-lite: the build count
@@ -164,6 +172,12 @@ static int profile_wide(unsigned player) {
   if (!profile) return 0;
   const int type = RC_LD(int32_t, FIELD(profile, guitar_profile_type)), n = U8(profile, guitar_profile_strings);
   return (type == 1 && seven_is_ext_guitar(n)) || (type == 2 && seven_is_ext_bass(n));
+}
+
+int seven_strings_player_bass(unsigned player) {
+  const uint8_t *info = ptr_at(player_guitar(player), RC_OFF(guitar_info));
+  const int n = seven_strings_info_count(info);
+  return seven_strings_info_is_bass(info) && seven_is_ext_bass(n) ? n : 0;
 }
 
 // The game's own rebuild of a player's instrument from its profile (Rnd_Guitar_EnsureForPlayer, then the scene attach of

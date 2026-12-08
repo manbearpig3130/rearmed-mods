@@ -1,5 +1,5 @@
-// Seven-String Guitar (seven.h): the colours part, rs7string's native colour manager (github.com/SomeeName/rs7string,
-// MIT, by SomeeName: src/features/colours, its ARCHITECTURE sections 4 and 5).
+// Seven-String Guitar (seven.h): the colours part, rs7string's native colour manager
+// (github.com/SomeeName/rs-extended-range, MIT, by SomeeName: src/features/colours, its ARCHITECTURE sections 4 and 5).
 //
 // The game's colour manager (GameColorManager, game_color_manager) has, for each colour mode (normal, colourblind) and
 // each of 28 kinds of colour (a string lit, dimmed, its glow, its peg, a note's parts, ...), a column per string: a
@@ -29,10 +29,14 @@
 // lines (seven_colours_game_ramp, seven_colours_ramp): rs7string repaints the same lines in a copy of the Direct3D
 // texture. String 7 samples V7 only from the first ramp drawn (without one it borrows string 5's row, not grey).
 //
-// The low B of an extended bass (seven_colours_swap.h): with a five or six string bass in the song and no guitar, column
-// 4 of every kind shows string 6's columns (a grey low B, as rs7string's SetBassLowB); the six-column tables RSMods
-// writes through keep the game's column 4. It follows seven_bass_serial() every frame, and is made again after each build
-// of the manager.
+// The low B of an extended bass (seven_colours_swap.h): with a five or six string bass chart in the song (Emulated Bass
+// too) and no guitar, or the tuner's target an extended bass's before the song (seven_bass_low_b), column 4 of every kind shows string 6's columns (a grey low B, as rs7string's SetBassLowB), and
+// with [Seven String] bass_high_c_b (on by default) column 5, a six-string bass's high C, shows a guitar's B string; the
+// six-column tables RSMods writes through keep the game's columns 4 and 5. It follows seven_bass_serial() every frame and
+// the setting every half second, and is made again after each build of the manager. Per player, for co-op with a
+// guitar (rs7string's CBUV / CBRGB / CBSTR): the game's colour getters are given string 6 for the low B and string 4
+// for the high C of a player whose instrument is built as an extended bass (seven_bass_slot), so the guitar's B string
+// keeps its colour.
 //
 // What rs7string has and this part hasn't: the check that the game built no manager before the edits (they are on
 // before the game runs here), the D3D ramp copies and their self-check (the render API replaces the texture whole, and
@@ -80,11 +84,15 @@ static uint32_t g_fallback7;    // and string 7
 static atomic_int g_bands;      // a ramp with string 7's lines was drawn (then its notes sample them, else string 5's row)
 static seven_swap g_swap;       // the low B swap of the manager g_swap.owner (seven_colours_swap.h)
 static unsigned g_bass_serial;  // seven_bass_serial() as the manager last showed it
+static int g_high_c = -1;       // bass_high_c_b as the manager last showed it (-1: not yet)
 static float *g_own;            // strings 6 and 7's colours, [mode][kind][extra][3]: the game's memory, the manager's
 static uint8_t *g_built;        // the manager the last seven_cmbuild finished
 static pthread_t g_build_thread;
 static int g_build_thread_known;
 static atomic_int g_dirty;      // a colour change not yet in the manager
+// Per player (seven_bass_slot): its instrument's count when built as an extended bass, else 0; the song-wide swap is in
+// the manager; bass_high_c_b as the manager shows it. Read by the getters' hooks on any thread.
+static atomic_int g_shift[2], g_song_swap, g_slot_high_c = 1;
 static unsigned g_serial;       // string 6's ramp lines changed
 
 // ------------------------------------------------------------------------------------------------
@@ -275,6 +283,8 @@ static void publish(uint8_t *mgr) {
   // The low B swap of the last publish: put back before the stock tables are read (they and RSMods keep the game's
   // column 4). An entry the game's build wrote since is left as it is.
   {
+    // the getters remap as if no swap from here (column 5 is the stock high e again), until the end sets it anew
+    atomic_store(&g_song_swap, 0);
     seven_swap_tables t = {mgr + RC_OFF(seven_color_table), mgr + RC_OFF(seven_color_uv), (int)rc_guest_ptr_size};
     seven_swap_restore(&g_swap, &t, mgr);
   }
@@ -315,12 +325,17 @@ static void publish(uint8_t *mgr) {
   // An extended bass without a guitar: its low B (native string 4) shows string 6's colours. Done last, so that the
   // stock tables above keep the game's column 4.
   g_bass_serial = seven_bass_serial();
-  if (seven_swap_wanted(seven_bass_max_strings(), seven_bass_any_guitar())) {
+  g_high_c = seven_settings_get()->bass_high_c_b;
+  if (seven_bass_low_b()) {
     seven_swap_tables t = {mgr + RC_OFF(seven_color_table), mgr + RC_OFF(seven_color_uv), (int)rc_guest_ptr_size};
-    seven_swap_apply(&g_swap, &t, mgr, RAMP_KINDS, (int)(sizeof RAMP_KINDS / sizeof *RAMP_KINDS));
-    static int told;
-    if (!told++) rsm_log("seven-string: the bass's low B shows string 6's colours");
+    seven_swap_apply(&g_swap, &t, mgr, RAMP_KINDS, (int)(sizeof RAMP_KINDS / sizeof *RAMP_KINDS), g_high_c);
+    static int told[2];
+    if (!told[g_high_c]++)
+      rsm_log("seven-string: the bass's low B shows string 6's colours%s",
+              g_high_c ? ", a 6-string bass's high C a guitar's B string's" : "");
   }
+  atomic_store(&g_slot_high_c, g_high_c);
+  atomic_store(&g_song_swap, g_swap.swapped && g_swap.owner == mgr);
 }
 
 void seven_colours_drain(void) {
@@ -488,17 +503,54 @@ const uint8_t *seven_colours_game_ramp(void) {
 unsigned seven_colours_ramp_serial(void) { return g_serial; }
 
 // ------------------------------------------------------------------------------------------------
+// The extended bass's colours per player (co-op): the getters' hooks
+// ------------------------------------------------------------------------------------------------
+// seven_cbuv / seven_cbrgb / seven_cbstr (Learn & Play's three getters) and seven_cbget / seven_cbgetv (the Mac's two,
+// which take the kind): the string a player's colour is read for (seven_bass_slot)
+static void remap(rc_mid_frame *f) {
+  const unsigned player = (unsigned)SEVEN_GET(f, "player");
+  if (player > 1 || !atomic_load_explicit(&g_shift[player], memory_order_relaxed)) return;
+  const int string = (int)SEVEN_GET(f, "string");
+  const int to = seven_bass_slot(string, 1, atomic_load_explicit(&g_song_swap, memory_order_relaxed),
+                                 atomic_load_explicit(&g_slot_high_c, memory_order_relaxed));
+  if (to != string) SEVEN_SET(f, "string", to);
+}
+static void cb(rc_mid_frame *f, void *user) {
+  if (seven_on) remap(f);
+}
+static void cb_kind(rc_mid_frame *f, void *user) {
+  if (seven_on && seven_bass_slot_kind((int)SEVEN_GET(f, "kind"))) remap(f);
+}
+
+// Each frame: which player's instrument is built as an extended bass (the guitar manager's, so Emulated Bass too)
+static void follow_players(void) {
+  for (unsigned p = 0; p < 2; p++) {
+    const int n = seven_strings_player_bass(p);
+    if (atomic_exchange(&g_shift[p], n) == n) continue;
+    static int logs = 20;
+    if (logs <= 0) continue;
+    logs--;
+    if (n)
+      rsm_log("seven-string: colours: player %u's %d-string bass: its low B (and high C) in its own colours", p, n);
+    else
+      rsm_log("seven-string: colours: player %u's instrument keeps the stock columns", p);
+  }
+}
+
+// ------------------------------------------------------------------------------------------------
 // The settings, on the game thread after its frame
 // ------------------------------------------------------------------------------------------------
 static void frame(rc_ctx *c, void *user) {
   static double next;
   if (!seven_on) return;
+  follow_players();
   // The song's bass changed (a low B to show, or not): every frame, it is one load
   if (seven_bass_serial() != g_bass_serial) atomic_store(&g_dirty, 1);
   double now = rsm_now();
   if (now >= next) {
     next = now + 0.5;
-    if (update_colours() | update_colours7()) atomic_store(&g_dirty, 1);
+    if (update_colours() | update_colours7() | (seven_settings_get()->bass_high_c_b != g_high_c))
+      atomic_store(&g_dirty, 1);
   }
   seven_colours_drain();
 }
@@ -514,6 +566,12 @@ int seven_colours_init(void) {
                 {"seven_cmfall", cmfall}};
   for (size_t i = 0; i < sizeof points / sizeof *points; i++)
     if (seven_mid(points[i].name, points[i].fn)) return -1;
+  // Per player: optional (an RS Re-ARMed before them has the song-wide swap only)
+  static const struct seven_point per_player[] = {{"seven_cbuv", cb, 0},     {"seven_cbrgb", cb, 0},
+                                                  {"seven_cbstr", cb, 0},    {"seven_cbget", cb_kind, 0},
+                                                  {"seven_cbgetv", cb_kind, 0}};
+  seven_mids_optional("the extended bass's colours per player (co-op)", per_player,
+                      (int)(sizeof per_player / sizeof *per_player));
   update_colours();
   update_colours7();
   if (rc_hook_add_name("game_frame", NULL, frame, NULL))

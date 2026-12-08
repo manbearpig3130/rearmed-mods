@@ -91,6 +91,13 @@ static inline int seven_edge_string(int n, int bass, int first) {
   return first ? 0 : n - 1;
 }
 
+// Whether the tuner camera pans towards the headstock's tip for an instrument built with n strings, right-handed (TF2,
+// rs7string's): the in-line headstock of a 7/8-string guitar or a 5/6-string bass is longer than the stock framing's six
+// pegs (a 6-string bass's high C peg was cut off). Left-handed views have the room.
+static inline int seven_tuner_pans(int n, int bass, int lefty) {
+  return !lefty && (bass ? n == 5 || n == 6 : n == 7 || n == 8);
+}
+
 // The end of the added strings (from 6) whose models a guitar built with `built` strings and loading `loaded`
 // (seven_shown_count's) has to have before its fret grid's cells 6/7 are filled: the ones it loads. A guitar whose
 // added strings are not drawn (string7_line off) has none to wait for, and its lanes and detection keep its count.
@@ -111,6 +118,11 @@ void *seven_strings_child(void *guitar, int s);
 int seven_strings_extra_why(void *guitar);
 // 1 when the InstrumentInfo is a bass's (its +0x0, the profile's instrument class, 2)
 int seven_strings_info_is_bass(const void *info);
+// The same for a guitar (Rnd_Guitar, a host pointer): 0 for none
+int seven_strings_guitar_is_bass(const void *guitar);
+// The count of player 0's or 1's instrument when the guitar manager has it built as an extended bass (5 or 6 strings,
+// Emulated Bass too), else 0 (a guitar, a four-string bass, none)
+int seven_strings_player_bass(unsigned player);
 // The attach point of string 6 or 7 (vec3 to out, the caller's in the game's memory), from strings 0 and 1 by the
 // game's own query; 1 when written (rs7string's AttachExt)
 int seven_strings_attach_ext(void *info, unsigned string, float *out);

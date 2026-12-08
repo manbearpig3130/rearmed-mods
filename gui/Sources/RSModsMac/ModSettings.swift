@@ -800,6 +800,7 @@ private struct SevenStringSettings: View {
             }
         }
         Toggle("With Extended Range on, the low B takes its low string color", isOn: onOff("ExtendedRangeColor"))
+        Toggle("A six-string bass's high C in the B string's color (off: the high e's)", isOn: flag("bass_high_c_b"))
         Divider()
         Text("String spacing on the neck").font(.caption).foregroundStyle(.secondary)
         ForEach(Catalog.spacingKeys, id: \.key) { item in

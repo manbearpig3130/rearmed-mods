@@ -1,9 +1,10 @@
 // Seven-String Guitar's native format reader (src/seven_native.c): the chart converter, the manifest rewriter and the
 // three callbacks, with the game's runtime stubbed. The vectors are those of rs7string's tests/model/test_nativesng.cpp
-// and test_nativemanifest.cpp (github.com/SomeeName/rs7string, MIT, by SomeeName), with the expectations of this unit's
-// form: the RS7X block, Rs7String6 / Rs7String7, and the extended bass (5 and 6 strings: the six stock slots, an RS7X
-// block with STRS only, Rs7String4 / Rs7String5; the vectors of upstream's bass tests, as this unit reads them). Built twice: the Mac's pointers (8 bytes) and, with
-// -DGUEST32, Learn & Play's (4-byte pointers in a guest window).
+// and test_nativemanifest.cpp (github.com/SomeeName/rs-extended-range, MIT, by SomeeName), with the expectations of
+// this unit's form: the RS7X block, Rs7String6 / Rs7String7, and the extended bass (5 and 6 strings: the six stock
+// slots, an RS7X block with STRS only, Rs7String4 / Rs7String5; the vectors of upstream's bass tests, as this unit
+// reads them). Built twice: the Mac's pointers (8 bytes) and, with -DGUEST32, Learn & Play's (4-byte pointers in a
+// guest window).
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>

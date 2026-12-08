@@ -40,7 +40,11 @@ TITLE, PROFILES, DIALOG, MAIN = "TitleScreen", "ProfileSelect", "SelectionListDi
 SONGS, SONG_PAGE, TUNER, HIGHWAY, PAUSE = ("LearnASong_Songs", "LearnASong_SongOptions", "LearnASong_PreSongTuner",
                                           "LearnASong_Game", "LearnASong_Pause")
 RIFF = "LearnASong_RiffRepeater"
-IN_SONG = (HIGHWAY, PAUSE, RIFF)
+# Multiplayer: its menu, the players' options, the tuner of both players, the split-screen song; Path/Input (the main
+# menu's Ctrl) and its list of inputs
+MP_MAIN, MP_OPTIONS, MP_TUNER, SPLIT = "MP_Main", "MP_Options", "LearnASong_PreSongTunerMP", "Split_Game"
+PATH_INPUT, INPUT_LIST = "MissionMenu", "InputSelectionListDialog"
+IN_SONG = (HIGHWAY, PAUSE, RIFF, SPLIT)
 
 
 class Stuck(Exception):
@@ -79,7 +83,7 @@ class Lock:
                 os.mkdir(self.path)
             except FileExistsError:
                 if self._stale():
-                    shutil.rmtree(self.path, ignore_errors=True)
+                    self._remove_stale()
                     continue
                 if time.time() > end:
                     raise Stuck("the game lock %s was held for %d s: another game run" % (self.path, wait))
@@ -116,8 +120,11 @@ class Lock:
 
     def _stale(self):
         """A lock of ours whose process is gone."""
+        return self._stale_at(self.path)
+
+    def _stale_at(self, path):
         try:
-            with open(os.path.join(self.path, "owner.json")) as f:
+            with open(os.path.join(path, "owner.json")) as f:
                 o = json.load(f)
         except (OSError, ValueError):
             return False
@@ -126,8 +133,26 @@ class Lock:
         try:
             os.kill(int(o["pid"]), 0)
             return False
+        except PermissionError:  # alive, another user's
+            return False
         except (OSError, ValueError, KeyError):
             return True
+
+    def _remove_stale(self):
+        """The stale lock moved aside first, then removed: of two waiters that saw it stale only one gets it, and
+        neither removes a lock the other has taken meanwhile."""
+        aside = "%s.stale-%d-%d" % (self.path, os.getpid(), threading.get_ident())
+        try:
+            os.rename(self.path, aside)
+        except OSError:
+            return  # gone, or someone else's now: the loop looks again
+        if not self._stale_at(aside):  # taken anew between the look and the move: put back, never removed
+            try:
+                os.rename(aside, self.path)
+            except OSError:
+                pass
+            return
+        shutil.rmtree(aside, ignore_errors=True)
 
     def release(self):
         if self.held:

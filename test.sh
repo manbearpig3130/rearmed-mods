@@ -50,6 +50,7 @@ $cc "$here/tests/test_cache.c" "$here/src/rsmods_cache.c" -o "$out/test_cache"
 $cc "$here/tests/test_song_info.c" "$here/src/song_info.c" "$here/src/rsmods_files.c" "$here/src/rsmods_tuning.c" "$here/src/seven_native_core.c" -lz -o "$out/test_song_info"
 $cc "$here/tests/test_discord.c" "$here/src/discord_ipc.c" -o "$out/test_discord"
 $cc "$here/tests/test_song_plan.c" "$here/src/song_plan.c" -o "$out/test_song_plan"
+$cc "$here/tests/test_fifo_writer.c" -o "$out/test_fifo_writer"
 $cc "$here/tests/test_seven_grid_math.c" -lm -o "$out/test_seven_grid_math"
 $cc "$here/tests/test_seven_barre.c" -o "$out/test_seven_barre"
 $cc "$here/tests/test_seven_chmatch.c" -o "$out/test_seven_chmatch"
@@ -60,6 +61,7 @@ $cc "$here/tests/test_seven_native.c" -o "$out/test_seven_native"
 $cc -DGUEST32 "$here/tests/test_seven_native.c" -o "$out/test_seven_native32"
 $cc "$here/tests/test_seven_pitch.c" -o "$out/test_seven_pitch"
 $cc "$here/tests/test_seven_names.c" -o "$out/test_seven_names"
+$cc "$here/tests/test_seven_tones.c" -o "$out/test_seven_tones"
 $cc "$here/tests/test_seven_model.c" "$here/src/seven_model.c" -o "$out/test_seven_model"
 # Wave 2's tests of the packages: tests/test_<name>.link, if there, lists the extra sources and flags of its build
 # (paths from the repository's root; a package writes it instead of editing this file)
@@ -99,6 +101,7 @@ for n in seven_bass seven_spacing seven_arrangements seven_colours seven_headsto
 "$out/test_song_info"
 "$out/test_discord"
 "$out/test_song_plan"
+"$out/test_fifo_writer"
 "$out/test_song_key"
 "$out/test_seven_native"
 "$out/test_seven_native32"
@@ -108,6 +111,7 @@ for n in seven_bass seven_spacing seven_arrangements seven_colours seven_headsto
 "$out/test_seven_chmatch"
 "$out/test_seven_pitch"
 "$out/test_seven_names"
+"$out/test_seven_tones"
 [ $mac = 1 ] || exit 0
 "$here/tests/test_tonehost_migrate.sh"
 

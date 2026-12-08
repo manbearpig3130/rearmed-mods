@@ -47,7 +47,8 @@ the game's own volume, and both drives are nearly full, so nothing here copies a
                                         events.sock (bound by the runner), what it learned
     <root>/runner/fake-cycle.wav        the test input's channel 1 (below), made by the runner from fixtures/audio
     <root>/runs/<stamp>/<edition>/_gN/  each game start: game.log (game-2.log after a restart), launch-N.json,
-                                        netguard.log, events.jsonl, snaps-N/ (pruned as they age)
+                                        netguard.log (netguard-N.log after a restart), events.jsonl, snaps-N/
+                                        (pruned as they age)
     <root>/runs/<stamp>/<edition>/<case>/
         game.log, companion.log, events.jsonl, keyfifo.log (the case's slices), snap/*.png, RSMods.ini (as run),
         result.json
@@ -82,9 +83,10 @@ features: the game's normal flows on both editions first, with the mods as playe
 
 - `smoke` (the release gate, fastest): `boot`, `song`, `bass`, `pause_menu`, `songbridge`, `guitar7`, `exit_save`.
   About 6 minutes an edition, one game start (and the restart of `exit_save`).
-- `regression`: `smoke` plus `guitar8`, `bass5`, `alternates`, `coop`, `score_attack`, `guitarcade`, `tools`,
-  `song_lists`, `mods`.
-- `extended`: the extended-range cases (`guitar7`, `guitar8`, `bass5`, `alternates`, `songbridge`, `coop`).
+- `regression`: `smoke` plus `guitar8`, `bass5`, `headstock_removed`, `alternates`, `tones`, `coop`, `score_attack`, `guitarcade`,
+  `tools`, `song_lists`, `mods`.
+- `extended`: the extended-range cases (`guitar7`, `guitar8`, `bass5`, `headstock_removed`, `alternates`, `tones`,
+  `songbridge`, `coop`).
 - `all`.
 
 `run.py --suite NAME` (default `smoke`); `--case` picks single cases; `--list` lists them.
@@ -118,11 +120,13 @@ Re-ARMed Test Input": peak`) and `game note: N` at the case's lowest note while 
 
 | Case | Charts | Route | Checks |
 |---|---|---|---|
-| `guitar7` | Nickelback (7-string Lead) | Learn a Song, the song, Lead, the tuner, play until the checks are in (at most 45 s), out | native package accepted, manifests rewritten, B STANDARD 7STR, 7 strings built, the tuner on string 6 at MIDI 35 and its low range, SNXR converted (7 strings), the RS7X block read, detection widened (7, 35), the 7-string headstock model, chord frames (optional), the low B (35) heard, the companion, freed on exit; the Seven-String and Plain Packages start lines |
+| `guitar7` | Nickelback (7-string Lead) | Learn a Song, the song, Lead, the tuner, play to the first change, pause, the pause menu's TUNER, Esc back to the pause menu, RESUME, play until the checks are in (at most 45 s), out | native package accepted, manifests rewritten, B STANDARD 7STR, 7 strings built, the tuner on string 6 at MIDI 35 and its low range, SNXR converted (7 strings), the RS7X block read, detection widened (7, 35), the 7-string headstock model, the song list's sort moving an extended chart's row, chord frames (optional), the low B (35) heard, the companion, freed on exit; the Seven-String and Plain Packages start lines |
 | `guitar8` | Fear Factory (8-string Lead) | as guitar7 | as guitar7 for 8 strings: F♯ STANDARD 8STR, string 7 at MIDI 30, (8, 30), the low F♯ (30) heard |
-| `bass5` | Nickelback (5-string Bass), Jinjer (5-string Bass, low B down a tone) | Nickelback's Bass (the page's last other arrangement), then Jinjer's (Play Song), each until its low string is heard | names (B STANDARD 5STR, DROP A 5STR), the tuning stored with 5 strings, the bass's tuner with 5 strings on string 4 at MIDI 23 / 21, SNXR converted as a bass, the bass part's `5-string extended bass` and the detection floor below the low string, B0 (23) and A0 (21) heard, the companion |
+| `bass5` | Nickelback (5-string Bass), Jinjer (5-string Bass, low B down a tone) | Nickelback's Bass (the page's last other arrangement), then Jinjer's (Play Song), each until its low string is heard | names (B STANDARD 5STR, DROP A 5STR), the tuning stored with 5 strings, the bass's tuner with 5 strings on string 4 at MIDI 23 / 21, SNXR converted as a bass, the bass part's `5-string extended bass` and the detection floor below the low string, the low B in the detection's own open notes, the low B's grey (song-wide) and player 0's colours per player, B0 (23) and A0 (21) heard, the companion |
+| `headstock_removed` | Nickelback (7-string Lead) | Remove Headstock on in songs (`Headstock`, `RemoveHeadstockWhen = song`) and `SceneDumpKey = X`; Learn a Song, the song, Lead, the tuner, play, X, out | the 7-string headstock model shown, the stock frame and pegs hidden by name (`scene: hid MeshGuitarFrame…`, `…Peg…`), the scene dump written (to the game folder: the extended model's nodes sit under the hidden frame); the highway's snapshot shows no headstock |
 | `alternates` | the made-up package with 7 arrangements | Learn a Song, the song, twelve Downs (past the fourth alternate: the window scrolls), Up (the last arrangement, the Bass), play, out | the fix's start line, `Learn a Song: Down, window N -> M of 6 alternates`, the last arrangement plays (4-string tuner) |
-| `coop` | Nickelback | MANUAL until its route exists: Multiplayer with the test's two profiles (profiles.json's pair), player 2's INPUT set to the test input's channel 2 in the menus; player 1 the 7-string Lead, player 2 the 5-string Bass; play 20 s, pause, exit | `player 2 on "..."`, both instruments built (guitar 7, bass 5), both tuners, no "cable is unplugged", the co-op arrangement list |
+| `tones` | the made-up GameTestTones: one Lead (Nickelback's Rhythm) naming six tones, Tone_A..Tone_F (variants of one tone, the amp's gain and bass turned), its chart changing Base, E, F, A, B, E, C, F, D from 5 s, 3 s apart | Learn a Song, the song, Lead, the tuner, play to the first change, pause, the pause menu's TUNER, Esc back to the pause menu, RESUME, play until the checks are in (at most 45 s), out | both editions alike: Seven-String's extended tones on, the manifest's `extra tones E,F`, the arrangement played by the mod, Tone_E and Tone_F registered, the first change (4), Base and every tone applied by the mod (`Tone_X applied (GameTestToneX)`), Tone_E applied again after the tuner (the game's forced refresh), none refused, the song plays |
+| `coop` | Nickelback | Multiplayer with profiles.json's pair (`r_coop`): player 2's profile from the list that leaves out player 1's; when RS Re-ARMed gives player 2 no input or another (`player 2 on "..."`), its INPUT is set once in the menus (the quit question, the title, player 2's profile entered, Path/Input: DIRECT CONNECT, AVAILABLE INPUTS' second entry, the test input's channel 2; player 1's entered again), and the test saves keep it; the options: player 1's PATH Lead, player 2's Bass (Standard), CONTINUE; PLAY A SONG, the song, Play Song, the tuner of both (`LearnASong_PreSongTunerMP`; a notice there before any key, player 2's "cable is unplugged", stops the case), Skip Tuner, the split screen (`Split_Game`) until the checks are in, pause, exit. Multiplayer saves player 2's profile last, which puts it first in the profile lists (the last saved first, `gt_log.local_profiles`): the case ends by entering player 1's again, so the next start's autoload and setup.py's pair find it first | `player 2 on "RS Re-ARMed Test Input channel 2"`, the split-screen song, player 1's target stored, player 0's guitar 7 and player 1's bass 5 built (by this song, or an earlier one: the stored tuning's "the guitar's N (bass M)"), player 1's bass colours per player and none for the guitar player, the song plays, the song freed on exit |
 
 The companion on the Mac edition looks for a song's archive in the player's game folder, not the test install's
 (rs-mac-companion `native/rscompanion.c` takes `$HOME/Library/Application Support/RS Re-ARMed/game`, ignoring
@@ -185,8 +189,8 @@ recovers.
 1. `setup.py` (re)places the parts in the test installs and writes `builds.json` and `profiles.json` (quick when
    nothing changed); `--no-setup` skips it.
 2. The cases are planned into game starts (above). For each start: the lock taken, then `dlc/gametest/` filled and
-   `RSMods.ini` written (another run may use the installs until then: setup.py empties `dlc/gametest/`), the game
-   started as builds.json says (the executable directly, so `DYLD_INSERT_LIBRARIES` keeps the
+   `RSMods.ini` written (another run may use the installs until then: the runner empties `dlc/gametest/` itself,
+   under the lock), the game started as builds.json says (the executable directly, so `DYLD_INSERT_LIBRARIES` keeps the
    network guard and keyfifo), with `RS_MODS_LOG=1 RS_STEAM_LOG=1 RS_SONGBRIDGE_LOG=1 RS_FULLSCREEN=0`, the
    companion's data folder, the test input and the snapshots; the network guard's `mode=block` awaited; the title,
    the profile and the main menu; the DLC mounted.

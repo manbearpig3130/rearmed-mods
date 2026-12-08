@@ -21,8 +21,9 @@ The charts: the three RS Extended Range native packages in ~/Downloads (Nickelba
 Rhythm, 5-string Bass; Fear Factory: 8-string Lead; Jinjer: 5-string Bass with its low B down a tone), a stock
 custom song for Song Bridge's case (Nirvana, Territorial Pissings, from the Mac CDLC backup: no custom song there
 has both forms, so its PC form is converted here), a made-up stock song with seven arrangements for the "more than
-five arrangements" case (GameTestAlternates, made here from Nickelback's Rhythm and the custom song's Bass), and
-any more given as arguments or in $RS_GAMETEST_CHARTS (os.pathsep-separated; either form, the other is made).
+five arrangements" case (GameTestAlternates, made here from Nickelback's Rhythm and the custom song's Bass), one
+for the extended tones case (GameTestTones: Nickelback's Rhythm as a Lead naming six tones, Tone_A..Tone_F, and
+changing to them), and any more given as arguments or in $RS_GAMETEST_CHARTS (os.pathsep-separated; either form, the other is made).
 
 Idempotent: a chart whose source and outputs are as fixtures.json recorded is left alone, so a second run takes a
 second or two. --check changes nothing: it checks every file against fixtures.json and the two forms of each chart
@@ -97,6 +98,15 @@ ALT_ARRANGEMENTS = [
     ("bass", "Bass", 1, 0, "bass"),
 ]
 ROUTE = {"Lead": (0, 1), "Rhythm": (1, 2), "Bass": (3, 4)}  # ArrangementType, routeMask
+
+# A made-up song for the extended tones case (Seven-String's seven_tones.c): one Lead from Nickelback's Rhythm whose
+# manifest names six tones, Tone_A..Tone_F (variants of its "Dis" tone, the amp's gain, bass and treble turned), and
+# whose chart changes to them: Base, then E, F, A, B, E, C, F, D (the extra tones first and again after stock ones)
+TONES_KEY = "GameTestTones"
+TONES_TITLE = "Game Test Tones"
+TONES_ARRANGEMENTS = [("lead", "Lead", 1, 0, "rhythm")]
+TONES_CHANGES = [(5.0, 4), (8.0, 5), (11.0, 0), (14.0, 1), (17.0, 4), (20.0, 2), (23.0, 5), (26.0, 3)]
+TONES_COUNT = 6  # Tone_A..Tone_F
 
 RATE = 48000
 SOUNDS = [  # (id, file, MIDI notes, seconds): plucked strings, one pluck a file (the fake input loops it)
@@ -584,6 +594,83 @@ def make_alternates(nickelback_pc, cdlc_mac, out_path):
     Lead, Lead (alternate), Lead (bonus), Rhythm and its two, from Nickelback's 6-string Rhythm (its chart, audio,
     art and show lights), and a Bass from the stock custom song (its 4-string chart). Every id is new (uuid5 of
     ALT_NS: the same every run), and every name the xblock, the manifests, the header and the graph use is there."""
+    return make_song(nickelback_pc, cdlc_mac, out_path, ALT_KEY, ALT_TITLE, ALT_ARRANGEMENTS, "")
+
+
+def make_tones(nickelback_pc, cdlc_mac, out_path):
+    """GameTestTones_p.psarc: the same kind of package with one Lead (Nickelback's Rhythm) that names six tones and
+    changes to Tone_E and Tone_F as well as to the stock four (TONES_CHANGES)."""
+    return make_song(nickelback_pc, cdlc_mac, out_path, TONES_KEY, TONES_TITLE, TONES_ARRANGEMENTS, TONES_KEY + "/",
+                     edit_attributes=tone_variants, edit_sng=lambda body: with_tone_changes(body, TONES_CHANGES))
+
+
+def tone_variants(attrs):
+    """The arrangement's Tones become TONES_COUNT variants of its Tone_Base (Key GameTestToneA.., Name "Test A"..):
+    the amp's gain (10, 50, 90), bass (0, 50, 100) and treble as they are, so each sounds apart; Tone_Base and
+    Tone_A are the first, Tone_B..Tone_F the others, Tone_G..Tone_Z empty."""
+    base = next(t for t in attrs["Tones"] if t["Key"] == attrs["Tone_Base"])
+    knobs = base["GearList"]["Amp"]["KnobValues"]
+    by = {k.rsplit("_", 1)[-1].lower(): k for k in knobs}
+    if "gain" not in by or "bass" not in by:
+        raise Fail("the base tone's amp has no Gain and Bass")
+    tones = []
+    for i in range(TONES_COUNT):
+        t = copy.deepcopy(base)
+        t.update(Key="GameTestTone%c" % (65 + i), Name="Test %c" % (65 + i))
+        t["GearList"]["Amp"]["KnobValues"].update({by["gain"]: (10, 50, 90)[i % 3], by["bass"]: (0, 50, 100)[i // 3]})
+        tones.append(t)
+    attrs["Tones"] = tones
+    attrs["Tone_Base"] = tones[0]["Key"]
+    for i in range(26):
+        attrs["Tone_%c" % (65 + i)] = tones[i]["Key"] if i < TONES_COUNT else ""
+
+
+def tone_section(body, width=6):
+    """(start, end) of a stock SNG body's tone changes: the count and its {float time; u32 id} records. The sections
+    before it skipped by their record sizes (a six-string chart: chord templates 72 bytes, chord notes 2376)."""
+    pos = 0
+
+    def array(size):
+        nonlocal pos
+        (n,) = struct.unpack_from("<I", body, pos)
+        if n > (len(body) - pos - 4) // max(size, 1):
+            raise Fail("SNG: a section of %d records of %d bytes at %d runs past the body" % (n, size, pos))
+        pos += 4 + n * size
+        return n
+
+    for size in (16, 44, 36 + 6 * width, 396 * width):  # beats, phrases, chord templates, chord notes
+        array(size)
+    if array(60):  # vocals: then the symbols' headers, textures and definitions
+        for size in (32, 144, 44):
+            array(size)
+    array(24)  # phrase iterations
+    array(16)  # phrase extra info
+    (links,) = struct.unpack_from("<I", body, pos)
+    pos += 4
+    for _ in range(links):  # new linked difficulties: a level, then its phrases
+        pos += 4
+        array(4)
+    array(260)  # actions
+    array(260)  # events
+    start = pos
+    array(8)
+    return start, pos
+
+
+def with_tone_changes(body, changes):
+    start, end = tone_section(body)
+    times = [t for t, _ in changes]
+    if times != sorted(times) or any(not 0 <= i < 26 for _, i in changes):
+        raise Fail("tone changes out of order or past Tone_Z")
+    return body[:start] + struct.pack("<I", len(changes)) + b"".join(
+        struct.pack("<fI", t, i) for t, i in changes) + body[end:]
+
+
+def make_song(nickelback_pc, cdlc_mac, out_path, key, title, arrangements, label, edit_attributes=None,
+              edit_sng=None):
+    """A made-up song's package (key, title, its ARRANGEMENTS as ALT_ARRANGEMENTS lists them); its ids are uuid5 of
+    ALT_NS and stable_u32 of `label` + what they are (the alternates' label is empty: their ids as they were made
+    first). edit_attributes(attrs) changes each arrangement's manifest attributes, edit_sng(body) its chart."""
     nb, _ = read_package(nickelback_pc)
     cd, _ = read_package(cdlc_mac)
     nb_man = {os.path.basename(n)[:-5].split("_")[-1]: (n, a) for n, a in manifests(nb)}
@@ -596,17 +683,17 @@ def make_alternates(nickelback_pc, cdlc_mac, out_path):
     for src_hsan in (nb_hsan, cd_hsan):
         for pid, v in src_hsan["Entries"].items():
             hsan_of[pid] = v["Attributes"]
-    k, K = ALT_KEY.lower(), ALT_KEY
+    k, K = key.lower(), key
     rhythm_sng = sng_body("songs/bin/generic/x.sng", nb["songs/bin/generic/%s_rhythm.sng" % ok])
     cd_bass_name = next(n for n in cd if n.endswith("_bass.sng"))
     bass_sng = sng_body(cd_bass_name, cd[cd_bass_name])
     if rhythm_sng[:4] == b"SNXR" or bass_sng[:4] == b"SNXR":
         raise Fail("the made-up song's sources must be stock 6/4-string charts")
     old_wems = sorted(int(os.path.basename(n)[:-4]) for n in nb if n.endswith(".wem"))
-    wems = {w: stable_u32("wem/%d" % w) % 2000000000 + 100000000 for w in old_wems}
+    wems = {w: stable_u32("%swem/%d" % (label, w)) % 2000000000 + 100000000 for w in old_wems}
 
     song_fields = {
-        "SongKey": K, "DLCKey": K, "SongName": ALT_TITLE, "SongNameSort": ALT_TITLE, "ArtistName": ALT_ARTIST,
+        "SongKey": K, "DLCKey": K, "SongName": title, "SongNameSort": title, "ArtistName": ALT_ARTIST,
         "ArtistNameSort": ALT_ARTIST, "AlbumName": "Game Test", "AlbumNameSort": "Game Test",
         "AlbumArt": "urn:image:dds:album_%s" % k, "BlockAsset": "urn:emergent-world:%s" % k,
         "ShowlightsXML": "urn:application:xml:%s_showlights" % k, "SongBank": "song_%s.bnk" % k,
@@ -614,8 +701,8 @@ def make_alternates(nickelback_pc, cdlc_mac, out_path):
     }
     content = {}
     jsons, hsan_entries, ids = {}, {}, []
-    for suffix, arr, represent, bonus, source in ALT_ARRANGEMENTS:
-        pid = uuid.uuid5(ALT_NS, "arrangement/" + suffix).hex.upper()
+    for suffix, arr, represent, bonus, source in arrangements:
+        pid = uuid.uuid5(ALT_NS, label + "arrangement/" + suffix).hex.upper()
         ids.append((suffix, pid))
         src_name, src_attr = (nb_man["rhythm"] if source == "rhythm" else cd_man["bass"])
         a = copy.deepcopy(src_attr)
@@ -627,7 +714,7 @@ def make_alternates(nickelback_pc, cdlc_mac, out_path):
             "FullName": "%s_%s" % (K, suffix.capitalize()), "ManifestUrn": "urn:database:json-db:%s_%s" % (k, suffix),
             "SongAsset": "urn:application:musicgame-song:%s_%s" % (k, suffix),
             "SongXml": "urn:application:xml:%s_%s" % (k, suffix),
-            "MasterID_RDV": stable_u32("master/" + suffix) % 900000000 + 100000000,
+            "MasterID_RDV": stable_u32(label + "master/" + suffix) % 900000000 + 100000000,
             "SongLength": nb_man["rhythm"][1]["SongLength"],
         })
         props = a["ArrangementProperties"]
@@ -636,6 +723,8 @@ def make_alternates(nickelback_pc, cdlc_mac, out_path):
         for f in ("ExtendedRange",):
             a.pop(f, None)
             hs.pop(f, None)
+        if edit_attributes:
+            edit_attributes(a)
         hs.update({x: a[x] for x in ("SongKey", "DLCKey", "SongName", "SongNameSort", "ArtistName", "ArtistNameSort",
                                       "AlbumName", "AlbumNameSort", "AlbumArt", "ArrangementName", "PersistentID",
                                       "ManifestUrn", "MasterID_RDV", "SongLength") if x in a})
@@ -645,6 +734,8 @@ def make_alternates(nickelback_pc, cdlc_mac, out_path):
                          "IterationVersion": 2, "InsertRoot": "Static.Songs.Entries"}
         hsan_entries[pid] = {"Attributes": hs}
         body = rhythm_sng if source == "rhythm" else bass_sng
+        if edit_sng:
+            body = edit_sng(body)
         content["songs/bin/generic/%s_%s.sng" % (k, suffix)] = encrypt_sng(body, WIN_KEY)
     content["songs/arr/%s_showlights.xml" % k] = nb["songs/arr/%s_showlights.xml" % ok]
     for suffix, _ in ids:
@@ -693,7 +784,7 @@ def make_alternates(nickelback_pc, cdlc_mac, out_path):
     content["toolkit.version"] = b"Toolkit version: rearmed-mods tests/game/fixtures.py\r\nPackage Author: game test\r\n" \
                                  b"Package Version: 1\r\nPackage Comment: made up for the game tests"
     content["appid.appid"] = b"248750"
-    check_alternates(content)
+    check_alternates(content, key, len(arrangements))
     tmp = out_path + ".part"
     with open(tmp, "wb") as f:
         PSARC(False).build_stream(content, f)
@@ -701,9 +792,9 @@ def make_alternates(nickelback_pc, cdlc_mac, out_path):
     return content
 
 
-def check_alternates(content):
+def check_alternates(content, key=ALT_KEY, count=len(ALT_ARRANGEMENTS)):
     """Every id unique, every reference of the xblock, manifests and header resolving, every file in the graph."""
-    k = ALT_KEY.lower()
+    k = key.lower()
     graph = content["%s_aggregategraph.nt" % k].decode("utf-8-sig").split("\n")
     by = {}
     for line in graph:
@@ -742,8 +833,8 @@ def check_alternates(content):
             if "audio/windows/" + a[f] not in content:
                 raise Fail("%s: %s %s missing" % (name, f, a[f]))
     for lst, what in ((pids, "PersistentID"), (masters, "MasterID_RDV"), (fulls, "FullName")):
-        if len(set(lst)) != len(lst) or len(lst) != len(ALT_ARRANGEMENTS):
-            raise Fail("%s: not %d unique" % (what, len(ALT_ARRANGEMENTS)))
+        if len(set(lst)) != len(lst) or len(lst) != count:
+            raise Fail("%s: not %d unique" % (what, count))
     hs = json.loads(content["manifests/songs_dlc_%s/songs_dlc_%s.hsan" % (k, k)].decode("utf-8-sig"))
     if sorted(hs["Entries"]) != sorted(pids):
         raise Fail("the header's entries are not the manifests'")
@@ -907,10 +998,19 @@ class Fixtures:
             self.problems.append("%s: the two forms differ: %s" % (cid, "; ".join(bad)))
 
     def alternates(self, nb_entry, cd_entry):
-        cid = "alternates"
+        return self.made_song("alternates", ALT_KEY, make_alternates, nb_entry, cd_entry,
+                              "made by fixtures.py from Nickelback's Rhythm and %s's Bass, then converted"
+                              % cd_entry.get("title"))
+
+    def tones(self, nb_entry, cd_entry):
+        return self.made_song("tones", TONES_KEY, make_tones, nb_entry, cd_entry,
+                              "made by fixtures.py from Nickelback's Rhythm, six tone variants and changes to "
+                              "Tone_E and Tone_F, then converted")
+
+    def made_song(self, cid, key, maker, nb_entry, cd_entry, made_text):
         inputs = {"nickelback_pc": nb_entry["sha256"]["pc"], "cdlc_mac": cd_entry["sha256"]["mac"],
                   "generator": FORMAT}
-        name = "%s_p.psarc" % ALT_KEY
+        name = "%s_p.psarc" % key
         old = (self.old.get("charts") or {}).get(cid)
         if old and old.get("inputs") == inputs and self.unchanged(cid, old.get("source_sha256"), inputs):
             self.done.append("%s: as before" % cid)
@@ -920,14 +1020,12 @@ class Fixtures:
             return old
         with tempfile.TemporaryDirectory(dir=self.dir, prefix=".tmp-") as tmp:
             src = os.path.join(tmp, name)
-            make_alternates(self.path("pc", nb_entry["files"]["pc"]), self.path("mac", cd_entry["files"]["mac"]), src)
+            maker(self.path("pc", nb_entry["files"]["pc"]), self.path("mac", cd_entry["files"]["mac"]), src)
             keep = os.path.join(self.dir, ".made")
             os.makedirs(keep, exist_ok=True)
             made = os.path.join(keep, name)
             os.replace(src, made)
-        entry = self.place_pair(cid, made, ["alternates"], inputs=None,
-                                made="made by fixtures.py from Nickelback's Rhythm and %s's Bass, then converted"
-                                     % cd_entry.get("title"))
+        entry = self.place_pair(cid, made, [cid], inputs=None, made=made_text)
         entry["inputs"] = inputs
         return entry
 
@@ -970,6 +1068,7 @@ class Fixtures:
             self.problems.append("%s: %s is not there" % (cid, src))
         if charts.get("nickelback") and charts.get(cid):
             charts["alternates"] = self.alternates(charts["nickelback"], charts[cid])
+            charts["tones"] = self.tones(charts["nickelback"], charts[cid])
         for src in self.extra:
             src = os.path.abspath(os.path.expanduser(src))
             xid = re.sub(r"[^a-z0-9]+", "_", os.path.basename(src)[:-8].lower()).strip("_")

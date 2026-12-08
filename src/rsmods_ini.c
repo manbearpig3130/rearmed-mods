@@ -290,6 +290,8 @@ static const char DEFAULT_INI[] =
     "string7_line = 1\n"
     "diagrams7 = 1\n"
     "lowrange = 1\n"
+    "; A six-string bass's high C in a guitar's B string color (1; 0: the high e's color)\n"
+    "bass_high_c_b = 1\n"
     "\n"
     "[GUI Settings]\n"
     "; Back up the profiles to Profile_AutoBackups in the game folder while the game runs (when they changed, at most\n"
@@ -528,6 +530,7 @@ static const struct {
     {"Seven String", "string7_line", "1"},
     {"Seven String", "diagrams7", "1"},
     {"Seven String", "lowrange", "1"},
+    {"Seven String", "bass_high_c_b", "1"},
 };
 
 char *rsm_trim(char *s) {

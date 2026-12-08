@@ -1,8 +1,8 @@
 // Seven-String Guitar (seven.h): the native N-string format's pure converters (seven_native.h): an SNXR chart body
 // to the unit's own form, a manifest's native Tuning rewritten. Bytes in, bytes out, nothing of the game's: this is what
 // the offline readers (rsmods_tuning.c, song_sng.c) link, and seven_native.c (the game's three mid points) uses.
-// Ported from rs7string 1.0.0-beta.5/6 (github.com/SomeeName/rs7string, MIT, by SomeeName): src/model/nativesng and
-// nativemanifest. The forms are described in seven_native.c's header.
+// Ported from rs7string 1.0.0-beta.5/6 (github.com/SomeeName/rs-extended-range, MIT, by SomeeName): src/model/nativesng
+// and nativemanifest. The forms are described in seven_native.c's header.
 #include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>

@@ -1,6 +1,7 @@
 // Seven-String Guitar (seven.h): the names of a 7/8-string tuning, values in and out (seven_names.c is the game side;
-// tests/test_seven_names.c). After rs7string's src/features/tuner/tuningname.cpp (github.com/SomeeName/rs7string, MIT,
-// by SomeeName). seven_names_build() makes the deeper drops' names once, before the first name7 / name8.
+// tests/test_seven_names.c). After rs7string's src/features/tuner/tuningname.cpp
+// (github.com/SomeeName/rs-extended-range, MIT, by SomeeName). seven_names_build() makes the deeper drops' names once,
+// before the first name7 / name8.
 #ifndef RS_SEVEN_TUNING_NAMES_H
 #define RS_SEVEN_TUNING_NAMES_H
 

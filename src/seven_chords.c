@@ -1,7 +1,7 @@
 // Seven-String Guitar (seven.h): the chords part, the data: a song's chord records over eight strings and the SNG's
-// RS7X block. Ported from rs7string (github.com/SomeeName/rs7string, MIT, by SomeeName): src/model/extblock (the RS7X
-// parser and its rules, docs/release/RS7X-SPEC.md) and src/features/nslot (the N-slot records, their store and the
-// stride redirects; its ARCHITECTURE section 7).
+// RS7X block. Ported from rs7string (github.com/SomeeName/rs-extended-range, MIT, by SomeeName): src/model/extblock
+// (the RS7X parser and its rules, docs/release/RS7X-SPEC.md) and src/features/nslot (the N-slot records, their store
+// and the stride redirects; its ARCHITECTURE section 7).
 //
 // A song's chords live in two vectors of the SNG_Song: chord templates (0x48 bytes, six string columns) and ChordNotes
 // records (0x948 bytes, six string slots). For every song the game loads from an SNG this part builds a superset

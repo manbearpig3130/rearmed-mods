@@ -5,7 +5,8 @@ screens by key); the waits are the log's, not the clock's.
 import re
 import time
 
-from gt_game import (DIALOG, HIGHWAY, IN_SONG, MAIN, PAUSE, PROFILES, RIFF, SONG_PAGE, SONGS, TITLE, TUNER,
+from gt_game import (DIALOG, HIGHWAY, IN_SONG, INPUT_LIST, MAIN, MP_MAIN, MP_OPTIONS, PATH_INPUT, PAUSE, PROFILES,
+                     RIFF, SONG_PAGE, SONGS, SPLIT, TITLE, TUNER,
                      GameEnded, Stuck)
 import gt_log as L
 
@@ -133,30 +134,36 @@ def open_song(d, key, search):
             d.poll(1.0)
 
 
-def play_from_page(d, tuner=None):
+def play_from_page(d, tuner=None, screens=(TUNER, HIGHWAY), before_tuner=None):
     """On the song's page: Play Song, the tuner, the highway. tuner(d): what to do on the tuner before skipping it
-    (checks, a snapshot). The tuner comes 15-30 s after Play Song; a profile with no input has "TUNE UP!" instead."""
-    d.press("return", (TUNER, DIALOG), settle=2.5, retry=8, tries=3, started=PLAY_STARTED, started_wait=90)
-    if d.screen == TUNER and tuner:
+    (checks, a snapshot). The tuner comes 15-30 s after Play Song; a profile with no input has "TUNE UP!" instead.
+    screens: the tuner's and the song's (Multiplayer: MP_TUNER, SPLIT). before_tuner(d): on the tuner, before
+    anything is pressed (Multiplayer: a notice that comes by itself)."""
+    tuner_screen = screens[0]
+    d.press("return", (tuner_screen, DIALOG), settle=2.5, retry=8, tries=3, started=PLAY_STARTED, started_wait=90)
+    if before_tuner:
+        before_tuner(d)
+    if d.screen == tuner_screen and tuner:
         tuner(d)
-    pass_tuner(d)
+    pass_tuner(d, screens)
 
 
-def pass_tuner(d):
+def pass_tuner(d, screens=(TUNER, HIGHWAY)):
     """Skip Tuner (forward delete), Return on "Yes, continue without tuning" (or on "TUNE UP!"), the highway."""
+    tuner_screen, song_screen = screens
     for _ in range(3):
-        if d.screen == HIGHWAY:
+        if d.screen == song_screen:
             return
-        if d.screen == TUNER:
-            d.press("fwddelete", lambda: d.screen != TUNER or d.find(r"^\[rsmods\] menu: " + DIALOG, d.screen_index),
+        if d.screen == tuner_screen:
+            d.press("fwddelete", lambda: d.screen != tuner_screen or d.find(r"^\[rsmods\] menu: " + DIALOG, d.screen_index),
                     settle=3.0, retry=6, tries=3)
         if d.screen == DIALOG:
             d.press("return", lambda: d.screen != DIALOG, settle=1.0, retry=9, tries=3)
         try:
-            d.wait_screen(HIGHWAY, 60, what="the note highway after the tuner")
+            d.wait_screen(song_screen, 60, what="the note highway after the tuner")
             return
         except Stuck:
-            if d.screen not in (TUNER, DIALOG):
+            if d.screen not in (tuner_screen, DIALOG):
                 raise
     raise Stuck("the tuner was not passed", d.screen)
 
@@ -193,7 +200,7 @@ def pause(d):
     """Esc on the highway: the pause menu."""
     if d.screen == PAUSE:
         return
-    if d.screen != HIGHWAY:
+    if d.screen not in (HIGHWAY, SPLIT):
         raise Stuck("not in a song (on %s): no pause menu" % d.screen, d.screen)
     d.press("esc", PAUSE, settle=1.5, retry=3, tries=4)
 
@@ -227,7 +234,7 @@ def exit_song(d):
         d.key("return")
         if _left_song(d, 12):
             return
-        if d.screen == HIGHWAY:  # RESUME or RESTART: the cursor wraps? Up once from the top is the last
+        if d.screen in (HIGHWAY, SPLIT):  # RESUME or RESTART: the cursor wraps? Up once from the top is the last
             d.note("EXIT not reached by Down: from the top, Up once")
             pause(d)
             d.poll(0.5)
@@ -327,3 +334,104 @@ def exit_game(d):
     except GameEnded:
         return True
     raise Stuck("the game did not quit by EXIT GAME", d.screen)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Profiles and Multiplayer (docs/mac/TESTING.md, Two players). The profile lists are in LocalProfiles.json's order,
+# the last saved first; `order()` reads it (gt_log.local_profiles) as it is now.
+
+MULTIPLAYER_DOWNS = 6  # the main menu: LEARN A SONG, ENUMERATE, SESSION MODE, NONSTOP PLAY, LESSONS, GUITARCADE, MULTIPLAYER
+
+
+def _pick(d, names, name, what):
+    """On a profile list whose cursor is on its first entry: Down to `name`."""
+    if name not in names:
+        raise Stuck("%s: no profile %s in the list (%s)" % (what, name, ", ".join(names)), d.screen)
+    d.poll(1.0)  # the list moves in
+    for _ in range(names.index(name)):
+        d.key("down")
+        d.poll(0.4)
+
+
+def switch_profile(d, name, order):
+    """From anywhere to the main menu with profile `name` entered: Esc and Yes on the quit question, the title,
+    the profile list, Down to the name, Return. Entering a profile saves it, so it is first in the list after."""
+    main_menu_ready(d)
+    d.press("esc", DIALOG, settle=1.5, retry=3, tries=3)
+    d.press("return", TITLE, settle=0.8, retry=4, tries=3)
+    d.press("return", PROFILES, settle=3.0, retry=4, tries=6)
+    _pick(d, order(), name, "the profile list")
+    # a dialog moves in and out while the profile loads; a Return sent again on the main menu would open a mode
+    d.press("return", lambda: d.screen in (DIALOG, MAIN), settle=1.0, retry=6, tries=2)
+    d.wait_screen(MAIN, 60, what="the main menu after entering %s" % name)
+    main_menu_ready(d)
+
+
+def set_input_channel(d, entry):
+    """The entered profile's Path/Input (the main menu's Ctrl): INPUT to DIRECT CONNECT (its last setting), then
+    AVAILABLE INPUTS' entry `entry` (0 the first: the test input's channel 1, listed before other interfaces when
+    no cable is in), back to the main menu, which saves it."""
+    main_menu_ready(d)
+    d.press("ctrl", PATH_INPUT, settle=1.5, retry=4, tries=3)
+    d.poll(1.5)
+    d.key("down")  # PATH -> INPUT
+    d.poll(0.4)
+    for _ in range(3):
+        d.key("right")
+        d.poll(0.5)
+    d.key("down")  # -> AVAILABLE INPUTS
+    d.poll(0.5)
+    d.press("return", INPUT_LIST, settle=0.5, retry=4, tries=3)
+    d.poll(1.0)
+    for _ in range(6):
+        d.key("up")
+        d.poll(0.3)
+    for _ in range(entry):
+        d.key("down")
+        d.poll(0.4)
+    d.press("return", PATH_INPUT, settle=0.5, retry=4, tries=3)
+    d.poll(1.0)
+    home(d)
+
+
+def mp_profiles(d, player1, player2, order):
+    """From the main menu (player1 entered): MULTIPLAYER, Return on a notice if one comes, player 2's profile (the
+    list leaves out player 1's), to the players' options. -> the input player 2 got (`player 2 on "NAME"`), or None
+    when its profile has none."""
+    main_menu_ready(d)
+    main_menu_top(d)
+    for _ in range(MULTIPLAYER_DOWNS):
+        d.key("down")
+        d.poll(0.5)
+    d.press("return", (PROFILES, DIALOG), settle=1.0, retry=6, tries=3, stray=True)
+    if d.screen == DIALOG:  # a notice before player 2's profile
+        d.press("return", PROFILES, settle=1.0, retry=4, tries=3)
+    _pick(d, [n for n in order() if n != player1], player2, "player 2's profile list")
+    mark = d.mark()
+    d.press("return", MP_OPTIONS, settle=0.5, retry=6, tries=2)
+    d.hold(3, until=lambda: d.find(L.PLAYER2_INPUT, mark) is not None)
+    found = d.find(L.PLAYER2_INPUT, mark)
+    return found[1].group(1) if found else None
+
+
+def mp_paths(d):
+    """On the players' options (the cursor on CONTINUE): player 1's PATH to Lead, player 2's to Bass (Standard),
+    CONTINUE. The rows: each player's PATH, HANDEDNESS, HEADSTOCK, INVERT STRINGS, then SWAP CABLE ASSIGNMENT (a row
+    even when greyed) and CONTINUE; Up and Down stop at the ends. PATH: Lead, Rhythm, Bass (Standard), and a fourth."""
+    d.poll(1.0)
+    for name, n in (("up", 12), ("left", 3), ("down", 4), ("left", 3), ("right", 2), ("down", 12)):
+        for _ in range(n):
+            d.key(name)
+            d.poll(0.3)
+    d.press("return", MP_MAIN, settle=0.5, retry=5, tries=3)
+
+
+def mp_open_song(d, key, search):
+    """MP_Main: PLAY A SONG (its first entry), the song list, the song's page."""
+    d.poll(1.0)
+    for _ in range(5):
+        d.key("up")
+        d.poll(0.3)
+    d.press("return", SONGS, settle=0.5, retry=6, tries=3, stray=True)
+    find_song(d, key, search)
+    d.press("return", SONG_PAGE, settle=0.5, retry=5, tries=2)

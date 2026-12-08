@@ -1,6 +1,6 @@
 // Seven-String Guitar (seven.h): the pitch part, the low B detected and scored. After rs7string's native pitch
-// storage, the song's 7-string mode and its publication ports (github.com/SomeeName/rs7string, MIT, by SomeeName:
-// src/features/pitch, src/features/publish).
+// storage, the song's 7-string mode and its publication ports (github.com/SomeeName/rs-extended-range, MIT, by
+// SomeeName: src/features/pitch, src/features/publish).
 //
 // An extended bass (5/6 strings, seven_bass.h): its strings 4 / 5 (the low B, base 23, and the high C, base 48) are the
 // game's own six slots, so the detection's tuning vector has them and only what the game cannot know is added here: the
@@ -284,6 +284,18 @@ static void write_det(uint8_t *det, const int16_t t[8]) {
   fill_open(t, b, b ? bass_strings(det) : 0, open);
   put8(det + RC_OFF(seven_detection_tuning8), t);
   put8(det + RC_OFF(seven_detection_open8), open);
+  // an extended bass's low B / high C in the game's own open notes too (slots 4 / 5 of its six, which a four-string
+  // bass's SetTuning leaves at their raw offsets: rs7string's RsxrPitch_BassDetector), for the game's readers of them
+  if (b && RC_HAS_OFF(detection_open6))
+    for (unsigned s = SEVEN_BASS_STOCK; s < bass_strings(det) && s < 6; s++) {
+      uint8_t *at = det + RC_OFF(detection_open6) + 2 * s;
+      if (RC_LD(int16_t, at) == open[s]) continue;
+      static int lines = 20;
+      if (lines > 0 && lines--)
+        rsm_log("seven-string: pitch: detection %p: the bass's open string %u -> MIDI %d in the game's table", (void *)det,
+                s, open[s]);
+      RC_ST(int16_t, at, open[s]);
+    }
   const unsigned song = b ? 0 : song_count(det);  // a song's 7/8 (seven_s4) outlives the SetTuning after it
   RC_ST(uint32_t, det + RC_OFF(seven_detection_count), song ? song : b ? 4 : 6);
   mark_tailed(det, DETECTION);

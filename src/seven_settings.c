@@ -1,7 +1,7 @@
 // Seven-String Guitar (seven.h): the settings of [Seven String] in RSMods.ini (seven_model.h seven_settings), rs7string's
-// [neck] spacing_*, string7_line, [chords] diagrams7, [tuner] lowrange and [color] string7_color / _cb, under our names:
+// [neck] spacing_*, string7_line, [chords] diagrams7, [tuner] lowrange and [color] string7_color / _cb, bass_high_c_b, under our names:
 // spacing_guitar7, spacing_guitar8, spacing_bass5, spacing_bass6 (0 = stock, else 0.5 to 4.0), string7_line,
-// diagrams7, lowrange (on by default), string7_N and string7_CB (RRGGBB, FF66CC). The ini is re-read by the game's own
+// diagrams7, lowrange, bass_high_c_b (on by default), string7_N and string7_CB (RRGGBB, FF66CC). The ini is re-read by the game's own
 // poll (rsm_ini_poll, about once a second); the settings follow it: they are read again at most every half second from
 // whichever thread asks, and the serial changes when a value did. seven_colours.c reads string6_N the same way.
 #include <stdatomic.h>

@@ -1,5 +1,6 @@
 // Seven-String Guitar (seven.h): the bass part, the game side of extended bass (seven_bass.h; rs7string's src/features/bass
-// and the bass parts of its pitch, tuner and headstock features, github.com/SomeeName/rs7string, MIT, by SomeeName).
+// and the bass parts of its pitch, tuner and headstock features, github.com/SomeeName/rs-extended-range, MIT, by
+// SomeeName).
 //
 // What lives here: the points that exist for a bass alone and the switch that says the fix is on. The rest of it is in
 // the parts that own the code around it: the song's setup per detector, the detector's open and lowest notes and the
@@ -49,13 +50,19 @@ static void blog(const char *fmt, ...) {
 unsigned seven_bass_on_song(const void *det, const void *tuning, int det_instrument) {
   if (!seven_feature(SEVEN_F_BASS) || !det) return 0;
   const uint8_t *song = tuning ? (const uint8_t *)tuning - RC_OFF(sng_song_tuning) : NULL;
-  unsigned strings = 0;
-  if (det_instrument == SEVEN_DET_BASS && song && seven_chords_block_instrument) {
+  unsigned strings = 0, chart = 0;
+  if (song && seven_chords_block_instrument) {  // the block on any detector: Emulated Bass plays a bass chart on a guitar
     const int block = seven_chords_block_strings(song);
-    strings = seven_bass_song_strings(block > 0, seven_chords_block_instrument(song), block, det_instrument);
+    const int instrument = seven_chords_block_instrument(song);
+    chart = seven_bass_chart_strings(block > 0, instrument, block);
+    strings = seven_bass_song_strings(block > 0, instrument, block, det_instrument);
   }
-  seven_bass_setup(det, det_instrument, (int)strings, seven_ms_of(rsm_now()));
-  if (strings || det_instrument == SEVEN_DET_BASS)
+  seven_bass_setup(det, det_instrument, (int)strings, (int)chart, seven_ms_of(rsm_now()));
+  if (chart && !strings)
+    blog("song %p on detector %p: %u-string extended bass chart on a guitar detector (Emulated Bass): bass colours, "
+         "stock pitch",
+         (const void *)song, det, chart);
+  else if (strings || det_instrument == SEVEN_DET_BASS)
     blog("song %p on detector %p: %s", (const void *)song, det,
          strings == 6   ? "6-string extended bass (low B, high C)"
          : strings == 5 ? "5-string extended bass (low B)"

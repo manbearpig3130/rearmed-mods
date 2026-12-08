@@ -1,7 +1,7 @@
 // Seven-String Guitar (seven.h): the chdraw part, a chord's note on the seventh string drawn as the game draws a
-// chord's notes. Ported from rs7string (github.com/SomeeName/rs7string, MIT, by SomeeName): src/features/nslot (its
-// N-slot render sites), src/features/chords (the chord loops over eight strings, the chord frame's span) and the chord
-// frame's fit in src/features/frets; its ARCHITECTURE section 7.
+// chord's notes. Ported from rs7string (github.com/SomeeName/rs-extended-range, MIT, by SomeeName): src/features/nslot
+// (its N-slot render sites), src/features/chords (the chord loops over eight strings, the chord frame's span) and the
+// chord frame's fit in src/features/frets; its ARCHITECTURE section 7.
 //
 // The game's own chord code draws the seventh string of a chord. The chords part hands that code a T8 record for
 // every chord template and a C8 record for every ChordNotes record (the game's record, then arrays of eight strings:
@@ -225,12 +225,30 @@ static void on_sm7(rc_mid_frame *f, void *user) {
 //   seven_pubbc_scale / seven_pubbc_setscale   when a marker's span changed, the barre capsules' scale: the clip ends at
 //                 five guitar gaps, a barre of seven strings is six, so the capsule is scaled up by 6 / 5 (Learn &
 //                 Play: an edit calls Entity_SetScale with the bits this callback leaves in ecx; the Mac: this callback
-//                 calls it). The gap is the guitar's (its spacing_guitar7 / 8). rs7string also scales the clip's seek by
-//                 the gap ratio; that is the game's own code here, left as it is, so a spaced guitar's barre of up to six
-//                 strings keeps the stock length
+//                 calls it). The gap is the guitar's (its spacing_guitar7 / 8)
+//   seven_pubbc_clip   the barre clip's seek, scaled so that it reaches the barre's strings at the neck's gap (as
+//                 rs7string's BarreFit; 1 for an unspaced 7/8-string guitar)
 // All of it runs only when the game has every point (seven_mid_optional): an older RS Re-ARMed keeps the stock markers.
+// An extended bass (rs7string's since beta.6): its six slots are not in string order either (the low B in slot 4), so
+// the anchor and the span go by its order (seven_barre_rank_of), from the marker's owner's instrument (PUBFA's owner,
+// latched for the span the same call makes next; the Mac's span is FG5M's, corrected after it at seven_pubgf_span);
+// its gap is 2.68, so its barres' clip seek is scaled (seven_pubbc_clip) and its capsules from four strings up. A
+// four-string bass keeps the game's.
 #define GUITAR_GAP 1.608f  // the game's string gap (rs7string's kGuitarGap); the barre clip ends at five of them
+#define BASS_GAP 2.68f     // a bass's (rs7string's kBassGap)
 static int g_barre;       // every point of the fix is taken
+static int g_bass_barre;  // and those of the extended bass's (seven_pubbc_clip, seven_pubgf_span; PUBFA's owner)
+static __thread int t_finger_bass;  // the marker PUBFA saw last on this thread belongs to an extended bass
+
+// 1 when the guitar (Rnd_Guitar) is built as an extended bass (5 / 6 strings)
+static int ext_bass(const uint8_t *guitar) {
+  return guitar && seven_strings_guitar_is_bass(guitar) && seven_is_ext_bass(seven_strings_guitar_count(guitar));
+}
+// A template's fingers: its T8's eight (a bass's 6-slot record has the stock six in 0-5), else the game's six
+static const uint8_t *fingers_of(const uint8_t *tpl) {
+  const uint8_t *t8 = seven_chords_as_t8(tpl);
+  return t8 ? (const uint8_t *)FIELD(t8, seven_t8_fingers) : tpl ? (const uint8_t *)FIELD(tpl, sng_template_fingers) : NULL;
+}
 
 // The guitar of a finger marker's owner (the neck's marker manager: its player at seven_marker_player), else NULL
 static const uint8_t *marker_guitar(const uint8_t *owner) {
@@ -243,11 +261,17 @@ static const uint8_t *marker_guitar(const uint8_t *owner) {
 static void on_pubfa(rc_mid_frame *f, void *user) {
   (void)user;
   if (!seven_on || !g_barre) return;
+  t_finger_bass = g_bass_barre && ext_bass(marker_guitar(PTR(f, "owner")));
+  if (t_finger_bass) {
+    const uint8_t *fingers = fingers_of(PTR(f, "template"));
+    if (fingers) SEVEN_SET(f, "string", seven_barre_anchor(fingers, 6, (unsigned)SEVEN_GET(f, "string") & 0xff, 1));
+    return;
+  }
   const uint8_t *t8 = seven_chords_as_t8(PTR(f, "template"));
   if (!t8) return;
   const unsigned n = (unsigned)seven_chords_t8_slots(t8), s = (unsigned)SEVEN_GET(f, "string") & 0xff;
   if (n != 7 && n != 8) return;
-  SEVEN_SET(f, "string", seven_barre_anchor((const uint8_t *)FIELD(t8, seven_t8_fingers), n, s));
+  SEVEN_SET(f, "string", seven_barre_anchor((const uint8_t *)FIELD(t8, seven_t8_fingers), n, s, 0));
 }
 
 // PUBGF (Learn & Play): the span function's loop has run over the template's six fingers; lo / hi = its lowest and
@@ -256,14 +280,51 @@ static void on_pubfa(rc_mid_frame *f, void *user) {
 static void on_pubgf(rc_mid_frame *f, void *user) {
   (void)user;
   if (!seven_on || !g_barre) return;
+  unsigned lo, hi;
+  if (t_finger_bass) {  // an extended bass: its six slots in its order
+    const uint8_t *fingers = fingers_of(PTR(f, "template"));
+    if (!fingers) return;
+    seven_barre_span(fingers, 6, (unsigned)SEVEN_GET(f, "finger") & 0xff, &lo, &hi, 1);
+    SEVEN_SET(f, "lo", lo);
+    SEVEN_SET(f, "hi", hi);
+    return;
+  }
   const uint8_t *t8 = seven_chords_as_t8(PTR(f, "template"));
   if (!t8) return;
   const unsigned n = (unsigned)seven_chords_t8_slots(t8);
   if (n != 7 && n != 8) return;
-  unsigned lo, hi;
-  seven_barre_span((const uint8_t *)FIELD(t8, seven_t8_fingers), n, (unsigned)SEVEN_GET(f, "finger") & 0xff, &lo, &hi);
+  seven_barre_span((const uint8_t *)FIELD(t8, seven_t8_fingers), n, (unsigned)SEVEN_GET(f, "finger") & 0xff, &lo, &hi, 0);
   SEVEN_SET(f, "lo", lo);
   SEVEN_SET(f, "hi", hi);
+}
+
+// PUBGF's span (the Mac: after FG5M's, which ranks a guitar's strings): an extended bass's span in its own order
+static void on_pubgf_span(rc_mid_frame *f, void *user) {
+  (void)user;
+  if (!seven_on || !g_barre || !g_bass_barre || !ext_bass(marker_guitar(PTR(f, "owner")))) return;
+  const uint8_t *fingers = fingers_of(PTR(f, "template"));
+  if (!fingers) return;
+  unsigned lo, hi;
+  seven_barre_span(fingers, 6, (unsigned)SEVEN_GET(f, "finger") & 0xff, &lo, &hi, 1);
+  SEVEN_SET(f, "span", (uint32_t)((int)hi - (int)lo + 1));
+}
+
+// The string gap of the marker owner's neck when it is an extended instrument (a 7/8-string guitar's or a 5/6-string
+// bass's, times its spacing), else 0: the game's own barre
+static float barre_gap(const uint8_t *guitar) {
+  if (ext_bass(guitar)) return BASS_GAP * seven_spacing_k(guitar);
+  return seven_count(guitar) ? GUITAR_GAP * seven_spacing_k(guitar) : 0.0f;
+}
+
+// PUBBC's seek: an extended instrument's barre clip length so that its seek reaches the barre's strings at its neck's
+// gap (a stock guitar's and bass's keep the game's)
+static void on_pubbc_clip(rc_mid_frame *f, void *user) {
+  (void)user;
+  if (!seven_on || !g_barre || !g_bass_barre) return;
+  const float gap = barre_gap(marker_guitar(PTR(f, "owner")));
+  if (!(gap > 0.0f)) return;
+  const float k = seven_barre_clip_scale((int32_t)SEVEN_GET(f, "span"), gap, GUITAR_GAP);
+  if (k != 1.0f) SEVEN_SETF(f, "duration", SEVEN_GETF(f, "duration") * k);
 }
 
 // The scale of a marker's capsules for a barre of `span` strings on its owner's guitar, as the float's bits; 0 for a
@@ -271,9 +332,11 @@ static void on_pubgf(rc_mid_frame *f, void *user) {
 static uint32_t barre_scale_bits(rc_mid_frame *f) {
   if (!seven_on || !g_barre || !SEVEN_GET(f, "entity1") || !SEVEN_GET(f, "entity2")) return 0;
   const uint8_t *guitar = marker_guitar(PTR(f, "owner"));
-  if (!seven_count(guitar)) return 0;
-  // the guitar's own gap: the stock one times its spacing (spacing_guitar7 / 8; 1 without)
-  const float k = seven_barre_entity_scale((int32_t)SEVEN_GET(f, "span"), GUITAR_GAP * seven_spacing_k(guitar), GUITAR_GAP);
+  // the neck's own gap: the stock one times its spacing (spacing_guitar7 / 8, spacing_bass5 / 6; 1 without); an
+  // extended bass's only with its points (an older RS Re-ARMed: the game's)
+  const float gap = ext_bass(guitar) && !g_bass_barre ? 0.0f : barre_gap(guitar);
+  if (!(gap > 0.0f)) return 0;
+  const float k = seven_barre_entity_scale((int32_t)SEVEN_GET(f, "span"), gap, GUITAR_GAP);
   return f32bits(k);
 }
 
@@ -308,6 +371,9 @@ int seven_chdraw_init(void) {
   const int c = seven_mid_optional("seven_pubbc_scale", on_pubbc_scale, what);
   const int d = seven_mid_optional("seven_pubbc_setscale", on_pubbc_setscale, what);
   g_barre = a && b && c && d && RC_HAS_OFF(seven_marker_player);
+  static const struct seven_point bass_points[] = {{"seven_pubgf_span", on_pubgf_span, 0},
+                                                   {"seven_pubbc_clip", on_pubbc_clip, 0}};
+  g_bass_barre = g_barre && seven_mids_optional("an extended bass's finger markers and the barre clip's seek", bass_points, 2);
   seven_edits_after("seven_barre", &g_barre);
   return 0;
 }

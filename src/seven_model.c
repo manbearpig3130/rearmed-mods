@@ -54,24 +54,39 @@ void seven_set_desired(int p, int guitar, int bass) {
 typedef struct {
   const void *det;
   int strings, instrument;
+  int chart;  // the chart's extended-bass count (5 / 6), on a guitar detector too (Emulated Bass), else 0
   uint32_t ms;
 } setup;
 static setup g_setup[SEVEN_PLAYERS];
-static atomic_int g_max, g_any_guitar;  // published after each change, for the lock-free reads
+static atomic_int g_max, g_max_chart, g_any_guitar;  // published after each change, for the lock-free reads
+static atomic_int g_low_b;                           // the colours' low B swap: the last setup's or tuner read's
 static atomic_uint g_bass_serial;
 
 static void publish(void) {
-  int n = 0, guitar = 0;
+  int n = 0, chart = 0, guitar = 0;
   for (int i = 0; i < SEVEN_PLAYERS; i++) {
-    if (g_setup[i].det && g_setup[i].strings > n) n = g_setup[i].strings;
-    if (g_setup[i].det && g_setup[i].instrument != 2) guitar = 1;
+    if (!g_setup[i].det) continue;
+    if (g_setup[i].strings > n) n = g_setup[i].strings;
+    if (g_setup[i].chart > chart) chart = g_setup[i].chart;
+    if (g_setup[i].instrument != 2 && !g_setup[i].chart) guitar = 1;
   }
-  if (n != atomic_load(&g_max) || guitar != atomic_load(&g_any_guitar)) atomic_fetch_add(&g_bass_serial, 1);
+  const int low_b = chart >= 5 && !guitar;
+  if (n != atomic_load(&g_max) || chart != atomic_load(&g_max_chart) || guitar != atomic_load(&g_any_guitar) ||
+      low_b != atomic_load(&g_low_b))
+    atomic_fetch_add(&g_bass_serial, 1);
   atomic_store(&g_max, n);
+  atomic_store(&g_max_chart, chart);
   atomic_store(&g_any_guitar, guitar);
+  atomic_store(&g_low_b, low_b);
 }
 
-void seven_bass_setup(const void *det, int instrument, int strings, uint32_t ms) {
+void seven_bass_tuner_low_b(int on) {
+  on = !!on;
+  if (atomic_exchange(&g_low_b, on) != on) atomic_fetch_add(&g_bass_serial, 1);
+}
+int seven_bass_low_b(void) { return atomic_load(&g_low_b); }
+
+void seven_bass_setup(const void *det, int instrument, int strings, int chart, uint32_t ms) {
   setup *slot = NULL;
   for (int i = 0; i < SEVEN_PLAYERS; i++)
     if (g_setup[i].det && ms - g_setup[i].ms > ROUND_MS) g_setup[i] = (setup){0};  // an earlier song
@@ -84,7 +99,7 @@ void seven_bass_setup(const void *det, int instrument, int strings, uint32_t ms)
     for (int i = 0; i < SEVEN_PLAYERS; i++)
       if (g_setup[i].ms < slot->ms) slot = &g_setup[i];
   }
-  *slot = (setup){det, strings, instrument, ms};
+  *slot = (setup){det, strings, instrument, chart > strings ? chart : strings, ms};
   publish();
 }
 
@@ -100,6 +115,7 @@ int seven_bass_strings_of(const void *det) {
   return 0;
 }
 int seven_bass_max_strings(void) { return atomic_load(&g_max); }
+int seven_bass_max_chart(void) { return atomic_load(&g_max_chart); }
 int seven_bass_any_guitar(void) { return atomic_load(&g_any_guitar); }
 uint32_t seven_bass_serial(void) { return atomic_load(&g_bass_serial); }
 
@@ -160,7 +176,7 @@ static int parse_bool(const char *s, int dflt) {
 
 void seven_settings_parse(seven_settings *s, seven_get_fn get, seven_bad_fn bad, void *user) {
   memset(s, 0, sizeof *s);
-  s->string7_line = s->diagrams7 = s->lowrange = 1;
+  s->string7_line = s->diagrams7 = s->lowrange = s->bass_high_c_b = 1;
   s->string7_rgb[0] = s->string7_rgb[1] = 0xFF66CC;
   static const struct {
     const char *key;
@@ -182,6 +198,7 @@ void seven_settings_parse(seven_settings *s, seven_get_fn get, seven_bad_fn bad,
   s->string7_line = parse_bool(get("string7_line", user), 1);
   s->diagrams7 = parse_bool(get("diagrams7", user), 1);
   s->lowrange = parse_bool(get("lowrange", user), 1);
+  s->bass_high_c_b = parse_bool(get("bass_high_c_b", user), 1);
   const char *n = get("string7_N", user), *cb = get("string7_CB", user);
   if (n && *n) {
     if (seven_parse_rgb(n, &s->string7_rgb[0])) {

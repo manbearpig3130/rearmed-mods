@@ -1,5 +1,5 @@
 // Seven-String Guitar (seven.h): the fret geometry of the grid part, values in and values out (no game memory), so a
-// test can run it. After rs7string's frets.cpp (github.com/SomeeName/rs7string, MIT, by SomeeName): Compute,
+// test can run it. After rs7string's frets.cpp (github.com/SomeeName/rs-extended-range, MIT, by SomeeName): Compute,
 // FloorShift, GlowEnd, GlowEndAt and GlowStretch. seven_grid.c has the game's side.
 //
 // Every vector is guitar-local or world as the caller passes it; only differences count. a0 / a1 are the attach

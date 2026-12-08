@@ -10,6 +10,7 @@ are on this Mac's drives; a test whose log is not there is skipped.
 """
 import json
 import os
+import shutil
 import re
 import sys
 import tempfile
@@ -32,6 +33,7 @@ LP_UP1 = os.path.join(LP_RUNS, "up1.log")        # Nickelback 7-string, Learn & 
 LP_NEXT2 = os.path.join(LP_RUNS, "next2.log")    # Fear Factory 8-string, Learn & Play
 MAC_RUN = "/Volumes/Storage/Rocksmith/build/seven-up-m4/mac-run1.log"  # the Mac, the 7-string song, paused
 
+SORT = "the song list sorts extended charts apart"
 NICKELBACK = {"key": "DellNickelbackBurnItToTheGround7StringV23", "strings": 7, "tuning": "B STANDARD 7STR",
               "low_midi": 35}
 FEARFACTORY = {"key": "DellFearFactorySoulHacker8StringT2", "strings": 8, "tuning": "F♯ STANDARD 8STR",
@@ -135,12 +137,148 @@ class TestChecks(unittest.TestCase):
         r = results(C.start_checks("lp"), lines)
         self.assertEqual(r["rearmed-mods loaded, 38 mods"]["status"], L.FAIL)
 
+    def test_sort_line(self):
+        c = [x for x in C.seven_song_checks(NICKELBACK) if x.name == SORT][0]
+        ok = "[rsmods] seven-string: names: the song list's sort: kind 1, sum -12 -> 983, key \"-2-2-2-2-2-2\" -> " \
+             "\"-2-2-2-2-2-2|-5\""
+        self.assertEqual(c.evaluate({"game": [ok]})["status"], L.PASS)
+        self.assertEqual(c.evaluate({"game": ["[rsmods] seven-string: names: the song list / song pages: x"]})["status"],
+                         L.FAIL)
+
+    def test_tones_checks(self):
+        class Ctx:
+            edition = "lp"
+
+            def chart(self, name):
+                return {"key": "GameTestTones", "search": "test t"}
+        arr = "0c20330c16554524b4838c2611fb1868"
+        t = "[rsmods] seven-string: tones: "
+        good = ["[rsmods] seven-string: extended tones (Tone_E..Tone_Z): on",
+                t + "arrangement %s: extra tones E,F" % arr,
+                "[rsmods] Play_GameTestTones: playing id 7",
+                t + "player 1's arrangement %s: extra tones E,F, played by the mod" % arr,
+                t + "player 1: Tone_E (GameTestToneE) registered: yes",
+                t + "player 1: Tone_F (GameTestToneF) registered: yes",
+                t + "player 1: Tone_Base applied (GameTestToneA)",
+                t + "player 1: the first tone change, 4 at 5.012 s"] + [
+                t + "player 1: Tone_%s applied (GameTestTone%s)" % (x, x) for x in "EFABCD"] + [
+                t + "player 1: Tone_E applied again (GameTestToneE)"]
+        r = results(C.checks_tones(Ctx()), good)
+        self.assertEqual(results(C.checks_tones(Ctx()), good[:-1])["Tone_E again after the tuner"]["status"], L.FAIL)
+        for c in C.checks_tones(Ctx()):
+            if not c.name.endswith("freed on exit"):
+                self.assertEqual(r[c.name]["status"], L.PASS, (c.name, r[c.name]))
+        # a refused tone or registration fails the case; a manifest with a third extra tone is another chart
+        bad = good + [t + "player 1: Tone_F not applied (the game's apply refused it)",
+                      t + "player 1: Tone_F (GameTestToneF) registered: no, the game refused it"]
+        r = results(C.checks_tones(Ctx()), bad)
+        self.assertEqual(r["no tone refused"]["status"], L.FAIL)
+        self.assertEqual(r["no registration refused"]["status"], L.FAIL)
+        r = results(C.checks_tones(Ctx()), [x.replace("E,F", "E,F,G") for x in good])
+        self.assertEqual(r["the manifest's extra tones read"]["status"], L.FAIL)
+        # the Mac: the same checks, and its off line now fails them
+        Ctx.edition = "mac"
+        r = results(C.checks_tones(Ctx()), good)
+        for c in C.checks_tones(Ctx()):
+            if not c.name.endswith("freed on exit"):
+                self.assertEqual(r[c.name]["status"], L.PASS, (c.name, r[c.name]))
+        off = ["[rsmods] seven-string: extended tones (Tone_E..Tone_Z) off: this RS Re-ARMed has no mid point "
+               "seven_tone_load", "[rsmods] Play_GameTestTones: playing id 7"]
+        r = results(C.checks_tones(Ctx()), off)
+        self.assertEqual(r["extended tones on"]["status"], L.FAIL)
+
+    def test_coop_checks(self):
+        class Ctx:
+            def chart(self, name):
+                return NICKELBACK
+        nb = NICKELBACK["key"]
+        good = ["[rs-mods] player 2 on \"RS Re-ARMed Test Input channel 2\"",
+                "[rsmods] menu: Split_Game",
+                "[rsmods] seven-string: strings: target tuning stored (player 1, song selection): 6 strings (bass 5), "
+                "the guitar's 6 (bass 4)",
+                "[rsmods] seven-string: strings: player 0's guitar rebuilt: 7 strings",
+                "[rsmods] seven-string: strings: player 1's guitar rebuilt: 5 strings",
+                "[rsmods] seven-string: colours: player 1's 5-string bass: its low B (and high C) in its own colours"]
+        names = ("player 2 on the test input's channel 2", "the split-screen song", "player 1's target stored",
+                 "player 0's guitar built with 7 strings", "player 1's bass built with 5 strings",
+                 "player 1's bass colours per player", "the guitar's B string keeps its colour")
+        r = results(C.checks_coop(Ctx()), good)
+        for name in names:
+            self.assertEqual(r[name]["status"], L.PASS, (name, r[name]))
+        # built by an earlier song: no rebuild line, the stored tuning says the guitar's count
+        already = good[:2] + [
+            "[rsmods] seven-string: strings: target tuning stored (player 0, song selection): 7 strings (bass 4), "
+            "the guitar's 7 (bass 4)",
+            "[rsmods] seven-string: strings: target tuning stored (player 1, song selection): 6 strings (bass 5), "
+            "the guitar's 6 (bass 5)", good[5]]
+        r = results(C.checks_coop(Ctx()), already)
+        for name in names:
+            self.assertEqual(r[name]["status"], L.PASS, (name, r[name]))
+        # the guitar still 6, the bass still 4: no build
+        stock = good[:2] + [
+            "[rsmods] seven-string: strings: target tuning stored (player 0, song selection): 7 strings (bass 4), "
+            "the guitar's 6 (bass 4)",
+            "[rsmods] seven-string: strings: target tuning stored (player 1, song selection): 6 strings (bass 5), "
+            "the guitar's 6 (bass 4)"]
+        r = results(C.checks_coop(Ctx()), stock)
+        self.assertEqual(r["player 0's guitar built with 7 strings"]["status"], L.FAIL)
+        self.assertEqual(r["player 1's bass built with 5 strings"]["status"], L.FAIL)
+        # the guitar player's colours remapped as a bass's: its B string would be grey
+        bad = good + ["[rsmods] seven-string: colours: player 0's 5-string bass: its low B (and high C) in its own colours"]
+        self.assertEqual(results(C.checks_coop(Ctx()), bad)["the guitar's B string keeps its colour"]["status"], L.FAIL)
+        self.assertEqual(results(C.checks_coop(Ctx()), good[:5])["player 1's bass colours per player"]["status"], L.FAIL)
+        other = ["[rs-mods] player 2 on \"RS Re-ARMed Test Input channel 1\""] + good[1:]
+        self.assertEqual(results(C.checks_coop(Ctx()), other)["player 2 on the test input's channel 2"]["status"], L.FAIL)
+        self.assertTrue(nb)
+
+    def test_profile_list(self):
+        """LocalProfiles.json as the game writes it (rsmods_profiles.c rsm_profiles_encode): read in its order."""
+        import subprocess
+        import zlib
+        j = json.dumps({"Profiles": [{"PlayerName": "Bodhi2", "LastModified": 2.0},
+                                     {"PlayerName": "bodhi", "LastModified": 1.0}]}).encode() + b"\0"
+        z = zlib.compress(j, 9)
+        z += b"\0" * (-len(z) % 16)
+        enc = subprocess.run(["openssl", "enc", "-e", "-aes-256-ecb", "-nopad", "-K", L.PROFILE_KEY], input=z,
+                             capture_output=True, check=True).stdout
+        with tempfile.TemporaryDirectory() as t:
+            path = L.profile_list_path(t, 123)
+            os.makedirs(os.path.dirname(path))
+            with open(path, "wb") as f:
+                f.write(b"EVAS" + b"\0" * 12 + len(j).to_bytes(4, "little") + enc)
+            self.assertEqual([p["PlayerName"] for p in L.local_profiles(path)], ["Bodhi2", "bodhi"])
+            with open(path, "wb") as f:
+                f.write(b"EVAS" + b"\0" * 36)
+            with self.assertRaises(ValueError):
+                L.local_profiles(path)
+
+    def test_bass_colour_and_open_lines(self):
+        lines = ["[rsmods] seven-string: the bass's low B shows string 6's colours, a 6-string bass's high C a guitar's "
+                 "B string's",
+                 "[rsmods] seven-string: colours: player 0's 5-string bass: its low B (and high C) in its own colours",
+                 "[rsmods] seven-string: pitch: detection 0x1234: the bass's open string 4 -> MIDI 23 in the game's table"]
+        names = ("the bass's low B in string 6's colours", "player 0's bass colours per player",
+                 "the low B in the detection's open notes")
+
+        class Ctx:
+            def chart(self, name):
+                return {"key": "K", "entry": {"arrangements": []}, "low_midi": 23, "tuning": None}
+        checks = [c for c in C.checks_bass5(Ctx()) if c.name in names]
+        self.assertEqual(len(checks), 3)
+        r = results(checks, lines)
+        for n in names:
+            self.assertEqual(r[n]["status"], L.PASS, (n, r[n]))
+        r = results(checks, lines[:1])
+        self.assertEqual(r["player 0's bass colours per player"]["status"], L.FAIL)
+
     @need(MAC_RUN)
     def test_mac_guitar7_checks(self):
         lines = L.lines_of(MAC_RUN)
         r = results(C.seven_song_checks(NICKELBACK) + C.playing_checks(NICKELBACK["key"]), lines)
         for name, x in r.items():
             if name == "chord frames":  # paused 4 s in, before the first chord
+                continue
+            if name == SORT:  # the log is from before seven_tsum
                 continue
             self.assertEqual(x["status"], L.PASS, (name, x))
         self.assertEqual(r["tuner on string 6 at MIDI 35"]["status"], L.PASS)
@@ -157,7 +295,7 @@ class TestChecks(unittest.TestCase):
         for name, x in r.items():
             if name == "the song freed on exit":
                 self.assertEqual(x["status"], L.FAIL)
-            else:
+            elif name != SORT:  # the log is from before seven_tsum
                 self.assertEqual(x["status"], L.PASS, (name, x))
         self.assertIn("F♯ STANDARD 8STR", r["tuning named F♯ STANDARD 8STR"]["name"])
 
@@ -508,7 +646,8 @@ class TestSettingsAndPlan(unittest.TestCase):
         smoke = [c.name for c in C.select("smoke")]
         self.assertEqual(smoke, ["boot", "song", "bass", "pause_menu", "songbridge", "guitar7", "exit_save"])
         ext = {c.name for c in C.select("extended")}
-        self.assertEqual(ext, {"guitar7", "guitar8", "bass5", "alternates", "coop", "songbridge"})
+        self.assertEqual(ext, {"guitar7", "guitar8", "bass5", "headstock_removed", "alternates", "tones", "coop",
+                               "songbridge"})
         reg = {c.name for c in C.select("regression")}
         self.assertTrue({"score_attack", "guitarcade", "tools", "song_lists", "mods"} <= reg)
         self.assertFalse({"score_attack", "guitarcade"} & set(smoke))
@@ -592,6 +731,15 @@ class TestLock(unittest.TestCase):
                     json.dump({"pid": 999999, "by": "rearmed-mods tests/game/run.py"}, f)
                 other.acquire(wait=1, every=0.1)
                 other.release()
+                self.assertEqual([n for n in os.listdir(d) if "stale" in n], [])  # the moved-aside copy removed
+                # a live process of another user (os.kill: PermissionError) holds its lock
+                os.mkdir(p)
+                with open(os.path.join(p, "owner.json"), "w") as f:
+                    json.dump({"pid": 1, "by": "rearmed-mods tests/game/run.py"}, f)
+                if os.getuid() != 0:
+                    with self.assertRaises(G.Stuck):
+                        G.Lock(p, say=lambda *a: None).acquire(wait=0.3, every=0.1)
+                shutil.rmtree(p)
                 # someone else's lock is not
                 os.mkdir(p)
                 with self.assertRaises(G.Stuck):
