@@ -91,7 +91,7 @@ class TheMacsLists(unittest.TestCase):
         self.assertEqual(catalog.GUITAR_SPEAK_KEYS, pairs("guitarSpeakKeys"))
         self.assertEqual(catalog.EXTENDED_RANGE_TUNINGS, pairs("extendedRangeTunings"))
         self.assertEqual(catalog.SPACING_KEYS, pairs("spacingKeys"))
-        self.assertEqual(catalog.HIGHWAY_COLORS, pairs("highwayColors"))
+        self.assertEqual(catalog.HIGHWAY_COLORS, pairs("highwayColors: ["))  # (not the section's name, before it)
         self.assertEqual(catalog.GUITARCADE_TONES, pairs("guitarcadeTones"))
         self.assertEqual(catalog.COMMON_TUNINGS, [(s(n), [int(x) for x in v.split(",")]) for n, v in re.findall(
             r"\(%s, \[([-\d, ]+)\]\)" % STR, self.block("static let commonTunings", "static let openStrings"))])

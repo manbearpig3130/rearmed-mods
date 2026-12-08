@@ -391,7 +391,10 @@ SPACING_KEYS = [('7-string guitar', 'spacing_guitar7'),
  ('5-string bass', 'spacing_bass5'),
  ('6-string bass', 'spacing_bass6')]
 # [Highway Colors]: (label, key)
-HIGHWAY_COLORS = []
+HIGHWAY_COLORS = [('Numbered Lanes', 'CustomHighwayNumbered'),
+ ('Unnumbered Lanes', 'CustomHighwayUnNumbered'),
+ ('Gutters', 'CustomHighwayGutter'),
+ ('Fret Numbers', 'CustomFretNubmers')]
 # [Custom Tunings]: the tunings Add Common Tunings adds, the strings' semitones from E standard, low E first
 COMMON_TUNINGS = [('F Standard', [1, 1, 1, 1, 1, 1]),
  ('C# Drop B', [-5, -3, -3, -3, -3, -3]),
@@ -655,12 +658,8 @@ def spacing_slider(text):
 # --- Linux's own -------------------------------------------------------------------------------------------------
 # The mods the Linux library has not got (linux/README.md), each with what its row says under its help. The switch
 # stays, so that one left on in a file from a Mac can be turned off; its settings are not shown.
-METAL = "Not on Linux: it needs RS Re-ARMed's Metal renderer, which is the Mac's."
 MAC_HELPER = "Not on Linux: its helper is a Mac program."
 NOT_ON_LINUX = {
-    "SeparateNoteColors": METAL,
-    "CustomHighwayColors": METAL,
-    "RainbowNotes": METAL,
     "ToneHost": MAC_HELPER,
     "SongStems": MAC_HELPER,
 }
@@ -673,8 +672,8 @@ LINUX_HELP = {
     "ScreenShotScores": "Saves each score screen as a picture in Pictures/RS Re-ARMed.",
 }
 LINUX_FOOTNOTES = {
-    "Colors": "The notes follow the strings unless Separate Note Colors is on. Rainbow Strings turns on with its key. "
-              "The note and highway colors need RS Re-ARMed's Metal renderer, which Linux has not got.",
+    "Colors": "The notes follow the strings unless Separate Note Colors is on. Rainbow Strings and Rainbow Notes turn on "
+              "with their keys.",
 }
 
 

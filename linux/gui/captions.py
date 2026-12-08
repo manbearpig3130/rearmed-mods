@@ -47,10 +47,11 @@ INPUT_VOLUME = ("17% is the game's default. The device can be part of its name, 
                 "them with ;, each optionally with its own percent (Rocksmith; OBS = 100).")
 # (The Mac's ends "Needs the Metal renderer.": Linux's shell grades the picture itself.)
 SUNLIGHT = "The sunlight key goes through these in the game. In a song the venue goes too."
+HIGHWAY = "A color left at Game's stays the game's. Numbered and unnumbered lanes go together: set both."
 
 # Every one of the Mac's
 MACS = (CAMERA, NASHVILLE, EXTENDED_RANGE, PROFILE_LOAD, PITCH_AUTO, PITCH, BACKUPS, GUITAR_SPEAK, MORE_SONG_LISTS,
-        SONG_LIST_TITLES, TUNINGS, TONES_NONE, TONES, SEVEN_STRING, INPUT_VOLUME, SUNLIGHT)
+        SONG_LIST_TITLES, TUNINGS, TONES_NONE, TONES, SEVEN_STRING, INPUT_VOLUME, SUNLIGHT, HIGHWAY)
 
 # Linux's own
 SECONDARY_MONITOR = ("The screen's top left corner, from the top left of the main screen, in the desktop's pixels. When the "

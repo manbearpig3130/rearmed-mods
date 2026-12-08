@@ -80,12 +80,12 @@ without the overlay API, which no Linux build is), `mod_pitch_shifter.c` (the de
 `mod_sunlight.c` (the colour cube goes to RS Re-ARMed's shell, `rs_picture_grade`, which grades the shown frame
 after the overlay, in the place of the Mac's Core Image filter) and `mod_secondary_monitor.c` (SDL's window and
 screens in the place of AppKit's: full screen goes to the chosen screen; a window moves there on X11, while Wayland
-places windows itself). Override Input Volume is the Mac's source as it is.
+places windows itself). Override Input Volume is the Mac's source as it is. The note and highway colors, Rainbow Notes
+and Seven-String's colours are the Mac's sources as they are too: they go through RS Re-ARMed's render API, which the
+Linux build has on OpenGL (`linux/gl/render_gl.c` there), with the Mac's textures' hashes.
 
 ## Not there yet
 
-- **Note and highway colors**, and Seven-String's colours that go the same way: they need RS Re-ARMed's render API,
-  which is its Metal renderer's. The Linux build draws with OpenGL, where the Mac has them off too.
 - **Song Stems** and **Tone Host**: their helpers (`stems/`, `tonehost/`) are Mac programs. Without them the songs
   and the tones play as they are.
 

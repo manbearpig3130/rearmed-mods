@@ -1015,6 +1015,16 @@ class App(Gtk.Window):
     def settings_CustomStringColors(self):
         return [self.string_color_grid("string")]
 
+    def settings_SeparateNoteColors(self):
+        return [self.string_color_grid("note")]
+
+    def settings_CustomHighwayColors(self):
+        g = self.grid(12)
+        for i, (name, key) in enumerate(catalog.HIGHWAY_COLORS):
+            g.attach(label(name), 0, i, 1, 1)
+            g.attach(self.color_cell(catalog.HIGHWAY_COLORS_SECTION, key, "808080"), 1, i, 1, 1)
+        return [g, caption(captions.HIGHWAY)]
+
     def settings_SevenString(self):
         seven, store = catalog.SEVEN_STRING, self.store
         on_off = lambda key: store.value(seven, key).lower() != "off"                       # on unless it says off
