@@ -40,18 +40,26 @@ int main(void) {
   CHECK(filled > 0);
   static char got[1 << 21];
   size_t len = 0;
-  // room for 600 bytes: a 3000-byte line goes in part, its rest kept
-  for (size_t freed = 0; freed < 600;) {
-    const ssize_t k = read(p[0], got + len, 600 - freed);
+  // room for a few hundred bytes: a longer line goes in part, its rest kept. Linux keeps a pipe's bytes in whole
+  // pages and has room again only when a page is read whole: there the room is a page.
+#ifdef __linux__
+  const size_t room = (size_t)sysconf(_SC_PAGESIZE);
+#else
+  const size_t room = 600;
+#endif
+  const size_t n = room + 2400;  // (3000 on the Mac)
+  for (size_t freed = 0; freed < room;) {
+    const ssize_t k = read(p[0], got + len, room - freed);
     if (k <= 0) break;
     len += (size_t)k, freed += (size_t)k;
   }
-  static char line[3001];
-  memset(line, 'x', 2999);
+  static char line[(1 << 16) + 1];
+  CHECK(n < sizeof line);
+  memset(line, 'x', n - 1);
   memcpy(line, "plantone 1", 10);
-  line[2999] = '\n';
-  CHECK(fifo_send(&w, line, 3000) == 1);
-  CHECK(w.rest_len > 0 && w.rest_len < 3000);
+  line[n - 1] = '\n';
+  CHECK(fifo_send(&w, line, n) == 1);
+  CHECK(w.rest_len > 0 && w.rest_len < n);
   // a short line while the rest waits: not sent (the pipe is full again), worth sending again
   CHECK(fifo_send(&w, "time s 1.000\n", 13) == 0);
   // the reader takes everything; the rest goes first, then the next line
@@ -60,9 +68,9 @@ int main(void) {
   CHECK(w.rest_len == 0);
   drain(p[0], got, &len, sizeof got);
   got[len] = 0;
-  CHECK(len == filled + 3000 + 13);
-  CHECK(!memcmp(got + filled, line, 3000));                  // the long line whole, nothing inside it
-  CHECK(!strcmp(got + filled + 3000, "time s 2.000\n"));     // and the next after it
+  CHECK(len == filled + n + 13);
+  CHECK(!memcmp(got + filled, line, n));                     // the long line whole, nothing inside it
+  CHECK(!strcmp(got + filled + n, "time s 2.000\n"));        // and the next after it
 
   // a pipe with no room at all: 0, nothing kept
   for (;;)

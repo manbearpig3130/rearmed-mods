@@ -1,7 +1,7 @@
 // Lines into a non-blocking FIFO, each whole and none mixed into another (Tone Host's commands: src/mod_tone_host.c;
-// tests/test_fifo_writer.c). A FIFO takes a write of up to PIPE_BUF (512) bytes whole or not at all; a longer one, a
-// tone's knobs or its plan, may go in part when the FIFO is nearly full. The rest is kept and goes before anything
-// else, so the reader never gets the start of one line followed by another line.
+// tests/test_fifo_writer.c). A FIFO takes a write of up to PIPE_BUF (512 bytes on macOS, 4096 on Linux) whole or not
+// at all; a longer one, a tone's knobs or its plan, may go in part when the FIFO is nearly full. The rest is kept and
+// goes before anything else, so the reader never gets the start of one line followed by another line.
 #ifndef FIFO_WRITER_H
 #define FIFO_WRITER_H
 
