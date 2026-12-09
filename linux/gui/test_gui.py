@@ -705,6 +705,8 @@ class TheWindow(Folders):
         self.pump()
         self.assertEqual(len(w.key_buttons), len(catalog.MOD_KEYBINDS) + len(catalog.AUDIO_KEYBINDS))
         self.assertIn("Camera Zoom", self.labels(w.scroller))
+        # a classic scrollbar: GTK 3's overlay one couldn't be grabbed once a page had replaced another
+        self.assertFalse(w.scroller.get_overlay_scrolling())
 
     def test_a_switch_a_key_a_search_and_a_change_made_elsewhere(self):
         w, st = self.window, self.window.store
@@ -809,6 +811,7 @@ class TheWindow(Folders):
         self.wait_for("That didn't work. What it said:", under)
         buf = w.gpu_view.get_buffer()
         self.assertIn("sudo pacman -S cuda cudnn", buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False))
+        self.assertFalse(w.gpu_view.get_parent().get_overlay_scrolling())
         self.assertEqual(w.status_label.get_text(), "The GPU isn't set up")
         self.click(under, "Download NVIDIA's Copies")
         self.wait_for("Separates on the GPU: CUDA 13, with NVIDIA's copies of CUDA and cuDNN.", under)

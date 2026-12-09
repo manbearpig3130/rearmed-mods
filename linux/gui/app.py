@@ -180,6 +180,9 @@ class App(Gtk.Window):
         content.pack_start(head, False, False, 0)
         self.scroller = Gtk.ScrolledWindow()
         self.scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        # A classic scrollbar, not GTK 3's overlay one: each page is new content in the scroller, and after a switch
+        # the overlay bar couldn't be grabbed (the new page's viewport over it), on X11 and under KDE alike
+        self.scroller.set_overlay_scrolling(False)
         content.pack_start(self.scroller, True, True, 0)
         root.pack_start(Gtk.Separator(), False, False, 0)
         root.pack_start(self.make_footer(), False, False, 0)
@@ -868,6 +871,7 @@ class App(Gtk.Window):
         view.set_left_margin(6), view.set_right_margin(6), view.set_top_margin(4), view.set_bottom_margin(4)
         box = Gtk.ScrolledWindow()
         box.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        box.set_overlay_scrolling(False)  # (as the page's)
         box.set_shadow_type(Gtk.ShadowType.IN)
         box.set_min_content_height(150)
         box.add(view)
