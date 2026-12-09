@@ -475,7 +475,8 @@ What each mod does, its settings, and how it differs from RSMods on Windows.
     licence, and installs it with the mods on macOS 15 or later (its model is converted for it); the mod itself runs
     where the game does. On Linux the AppImage carries it and installs it the same way, and it separates on the CPU,
     at the lowest priority: a song of 4 minutes takes about 2 the first time it is played, ready from its start as it
-    goes.
+    goes. The part goes out once the separation is 20 seconds ahead of the song, or done; one that falls behind
+    gives the part back until it is ahead again, rather than for a moment at a time.
   * `SongStems`, `[Mod Settings] SongStemsGuitarLevel` (0), `SongStemsBassLevel` (0), `SongStemsCacheMB` (500),
     `[Audio Keybindings] SongStemVolumeKey` (4)
   * Needs RS Re-ARMed 1.12.0 (the hook point `ak_src_submit` and the codebook names).

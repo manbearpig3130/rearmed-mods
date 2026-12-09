@@ -29,6 +29,26 @@ static inline void stems_mix(int16_t *pcm, const int16_t *backing, uint32_t fram
   *gain = g;
 }
 
+// Whether a block at frame pos, frames long, takes the part out, while the backing is written up to ready of total
+// frames. The part goes out once the backing is lead frames ahead of the block's end, or complete; it comes back, by a
+// ramp over frames still written, once the backing is less than margin ahead. So a separation that only just keeps up
+// with the song gives the part back once and takes it out again when it is well ahead, not at every segment. *on is
+// the state between blocks. Returns 0 when the block has no backing (the song as it is, *on cleared), else 1, with
+// *level the level to ramp to: asked while *on, else 1.
+static inline int stems_gate(uint32_t pos, uint32_t frames, uint32_t ready, uint32_t total, uint32_t lead,
+                             uint32_t margin, float asked, int *on, float *level) {
+  if (pos >= total || frames > total - pos || pos + frames > ready) {
+    *on = 0;
+    return 0;
+  }
+  uint32_t ahead = ready - (pos + frames);
+  int done = ready >= total;
+  if (!*on && (done || ahead >= lead)) *on = 1;
+  else if (*on && !done && ahead < margin) *on = 0;
+  *level = *on ? asked : 1.f;
+  return 1;
+}
+
 // The file ID of a .wem named in the archive ("audio/mac/123732889.wem"), or 0
 static inline uint32_t stems_wem_id(const char *name) {
   size_t l = strlen(name);

@@ -47,5 +47,21 @@ int main(void) {
   uint64_t sizes[] = {100, 5000};
   CHECK(stems_bank_wem(bank, sizeof bank, two, sizes, 2) == 1);
   CHECK(stems_bank_wem(bank, sizeof bank, two, NULL, 2) == 0);
+  // the gate: out once the backing is lead ahead (or complete), back when less than margin ahead, out again at lead
+  int on = 0;
+  float lv = 0.f;
+  CHECK(stems_gate(0, 100, 50, 10000, 1000, 10, 0.2f, &on, &lv) == 0 && on == 0);  // not written yet
+  CHECK(stems_gate(0, 100, 500, 10000, 1000, 10, 0.2f, &on, &lv) == 1 && on == 0 && lv == 1.f);  // 400 ahead: not yet
+  CHECK(stems_gate(0, 100, 1100, 10000, 1000, 10, 0.2f, &on, &lv) == 1 && on == 1 && fabsf(lv - 0.2f) < 1e-6f);
+  CHECK(stems_gate(1000, 100, 1600, 10000, 1000, 10, 0.2f, &on, &lv) == 1 && on == 1);  // 500 ahead: stays out
+  CHECK(stems_gate(1500, 100, 1605, 10000, 1000, 10, 0.2f, &on, &lv) == 1 && on == 0 && lv == 1.f);  // 5: comes back
+  CHECK(stems_gate(1600, 100, 2000, 10000, 1000, 10, 0.2f, &on, &lv) == 1 && on == 0);  // 300 ahead: not yet again
+  CHECK(stems_gate(1700, 100, 2800, 10000, 1000, 10, 0.2f, &on, &lv) == 1 && on == 1);  // 1000 ahead: out again
+  CHECK(stems_gate(9950, 50, 10000, 10000, 1000, 10, 0.2f, &on, &lv) == 1 && on == 1);  // complete: out to the end
+  on = 0;
+  CHECK(stems_gate(9000, 100, 10000, 10000, 1000, 10, 0.2f, &on, &lv) == 1 && on == 1);  // complete: out at once
+  CHECK(stems_gate(10000, 100, 10000, 10000, 1000, 10, 0.2f, &on, &lv) == 0 && on == 0);  // past the end
+  on = 1;
+  CHECK(stems_gate(5000, 100, 3000, 10000, 1000, 10, 0.2f, &on, &lv) == 0 && on == 0);  // a jump past what is written
   return check_done("stems");
 }

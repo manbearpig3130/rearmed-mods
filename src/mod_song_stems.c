@@ -11,8 +11,11 @@
 // helper and asks for the song without the part; the helper writes it from the start into a file this maps. Every block
 // the game decodes passes RS Re-ARMed's hook point ak_src_submit, with the source's file ID and the block's position. A
 // block of the song whose stretch of the file is ready is mixed there, before the game's speed change and mixer, so
-// Riff Repeater, rewinds and the volume sliders work on the result. Until then, and with the mod off, the song is as it
-// is. Needs RS Re-ARMed with ak_src_submit (1.12.0 and later); without it the mod stays off.
+// Riff Repeater, rewinds and the volume sliders work on the result. The part goes out once the separation is 20 s ahead
+// of the song, or done, and comes back if it falls to within a second of it, until it is 20 s ahead again: a slow
+// machine's separation, which only just keeps up, then doesn't take the part out and put it back at every segment.
+// Until then, and with the mod off, the song is as it is. Needs RS Re-ARMed with ak_src_submit (1.12.0 and later);
+// without it the mod stays off.
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -41,6 +44,8 @@ enum { PART_GUITAR, PART_BASS };
 static const char *const PART_NAME[] = {"guitar", "bass"};
 #define HEADER 64
 #define RAMP_SECONDS 0.05f        // a change of level, or the backing becoming ready, ramps over this
+#define LEAD_SECONDS 20           // the part goes out once the backing is this far ahead of the song (or complete)
+#define MARGIN_SECONDS 1          // and comes back, until it is that far ahead again, when it is less than this
 #define CODEBOOK_SLACK 0x400      // the table says where each codebook starts, not where the last one ends
 #define REINDEX_AFTER 30.0        // seconds: a song not found looks again for new archives at most this often
 
@@ -59,6 +64,8 @@ typedef struct stem_map {
 static _Atomic(stem_map *) g_map;  // what the audio thread mixes from; NULL: nothing
 static _Atomic float g_target = 1.f;  // the level asked for, 0-1
 static float g_gain = 1.f;            // where the ramp is (the audio thread's)
+static stem_map *g_out;               // the map whose part is out, or NULL (the audio thread's: stems_gate)
+static _Atomic int g_gate;            // for the log: 0 nothing to mix yet, 1 the part went out, 2 it came back
 static int64_t g_off_pbi, g_off_info, g_off_id, g_off_pos;
 static int g_names_ok;
 
@@ -83,11 +90,17 @@ static int before_submit(rc_ctx *c, void *user) {
   if (file_id(src) != m->file_id) return 0;
   uint32_t pos = RC_LD(uint32_t, src + g_off_pos);
   uint32_t ready = atomic_load_explicit((_Atomic uint32_t *)(m->base + 32), memory_order_acquire);
-  if (pos >= m->total || frames > m->total - pos || pos + frames > ready) {
-    g_gain = 1.f;  // nothing to mix with yet: the song as it is
+  int was = g_out == m, out = was;
+  float target;
+  if (!stems_gate(pos, frames, ready, m->total, LEAD_SECONDS * m->rate, MARGIN_SECONDS * m->rate,
+                  atomic_load_explicit(&g_target, memory_order_relaxed), &out, &target)) {
+    g_gain = 1.f;  // nothing to mix with here (not separated yet, or a jump past what is): the song as it is
+    g_out = NULL;
+    atomic_store_explicit(&g_gate, 0, memory_order_relaxed);
     return 0;
   }
-  float target = atomic_load_explicit(&g_target, memory_order_relaxed);
+  g_out = out ? m : NULL;
+  if (out != was) atomic_store_explicit(&g_gate, out ? 1 : 2, memory_order_relaxed);
   if (target >= 1.f && g_gain >= 1.f) return 0;
   stems_mix(pcm, (const int16_t *)(m->base + HEADER) + (size_t)pos * m->channels, frames, m->channels, &g_gain, target,
             1.f / ((float)m->rate * RAMP_SECONDS));
@@ -601,6 +614,15 @@ static void tick(void) {
   if (*played) ask(played, part, 0);
 
   atomic_store_explicit(&g_target, (float)level_of(shown_part()) / 100.f, memory_order_relaxed);
+  static int said;
+  int gate = atomic_load_explicit(&g_gate, memory_order_relaxed);
+  if (gate != said) {
+    if (gate == 1)
+      rsm_log("song stems: the part is out (the separation is %d s ahead of the song, or done)", LEAD_SECONDS);
+    if (gate == 2) rsm_log("song stems: the separation fell behind the song: the part is back until it is %d s ahead",
+                           LEAD_SECONDS);
+    said = gate;
+  }
   map_file();
   unmap_retired(0);
 }
