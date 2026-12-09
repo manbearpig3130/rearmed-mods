@@ -829,23 +829,28 @@ anyone else comes as a pull request from a fork.
 2. For notes of your own, commit them as `docs/release-notes/X.Y.Z.md`. Without the file the release gets GitHub's list
    of the changes since the last version.
 3. On GitHub, open **Actions > Release > Run workflow**, on `main`, and choose a mode:
-   - `build`: only the zip, as an artifact of the run. Nothing is tagged or released.
+   - `build`: only the zip and the AppImage, as artifacts of the run. Nothing is tagged or released.
    - `draft` (the default): the tag and a draft release, which nobody else sees.
    - `publish`: the tag and the release, at once.
 4. After `draft`, look at the release on the [Releases](https://github.com/glebb/rearmed-mods/releases) page, edit its
    notes there if they need it, and publish it.
 
-The run does `./test.sh` and `gui/build-app.sh --zip`, checks that the app has the library, `rs-stems` with its model
-and Tone Host, makes the annotated tag `vX.Y.Z` and the release "rearmed-mods X.Y.Z" with `Re-ARMed-Mods-X.Y.Z.zip` as
-its one asset. It stops when there is a release of that version already. A run that failed after it made the tag can be
-run again, as long as `main` hasn't moved. It builds with the Xcode the releases made by hand were built with, 27.2, on
-GitHub's `xcode-27` image, and its log says which tools it had.
+The run builds the two editions side by side. On macOS it does `./test.sh` and `gui/build-app.sh --zip`, and checks
+that the app has the library, `rs-stems` with its model and Tone Host. On Linux it does `linux/container-build.sh
+--test` (`./test.sh`, then the library and the AppImage, in a container of Ubuntu 22.04), and checks that the AppImage
+has the library and `rs-stems` with ONNX Runtime and the model, none of them asking for a newer C library than
+Ubuntu 22.04's. When both have built, it makes the annotated tag `vX.Y.Z` and the release "rearmed-mods X.Y.Z" with
+`Re-ARMed-Mods-X.Y.Z.zip` and `Re-ARMed_Mods-X.Y.Z-x86_64.AppImage` as its assets. It stops when there is a release of
+that version already. A run that failed after it made the tag can be run again, as long as `main` hasn't moved. It
+builds with the Xcode the releases made by hand were built with, 27.2, on GitHub's `xcode-27` image, and its log says
+which tools it had.
 
-Song Stems' model isn't in the repository. The workflow takes it, compiled, from the release
+Song Stems' model isn't in the repository. The workflow takes it from the release
 [`stems-model`](https://github.com/glebb/rearmed-mods/releases/tag/stems-model) and checks it against a checksum in the
-workflow file. For a new model, replace `htdemucs_6s.mlmodelc.zip` there (the `.mlmodelc` folder, zipped) and put its
-SHA-256 in `STEMS_MODEL_SHA256`. A release build made by hand takes the model from `RS_STEMS_MODEL`
-([`stems/README.md`](stems/README.md)).
+workflow file: for the Mac compiled, `htdemucs_6s.mlmodelc.zip` (the `.mlmodelc` folder, zipped), for Linux
+`htdemucs_6s.onnx` (`stems/convert/export_onnx.py`'s export). For a new model, replace the asset there and put its
+SHA-256 in `STEMS_MODEL_SHA256` or `STEMS_MODEL_ONNX_SHA256`. A release build made by hand takes the model from
+`RS_STEMS_MODEL` ([`stems/README.md`](stems/README.md)).
 
 ## Credits
 

@@ -39,6 +39,7 @@ its place on the keyboard, which is what RS Re-ARMed gives the game.
 
 ```sh
 linux/container-build.sh         # build/linux/Re-ARMed_Mods-<version>-x86_64.AppImage, in a container (podman or docker)
+linux/container-build.sh --test  # the same after ./test.sh in the container, as a release is built
 linux/appimage.sh                # the same from this system's build (after linux/build.sh)
 ```
 
@@ -94,9 +95,6 @@ makes.
 ## Not there yet
 
 - **Tone Host**: its helper (`tonehost/`) is a Mac program. Without it the tones play as they are.
-- **Song Stems' model** in a release: `linux/appimage.sh` puts the helper in the AppImage when it is given the model
-  (`RS_STEMS_MODEL`, default `build/stems/htdemucs_6s.onnx`), which isn't in the repository and has no release of its
-  own yet, as the Mac's `.mlmodelc` has (`stems-model`).
 
 ## Tried
 
