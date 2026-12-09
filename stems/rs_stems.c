@@ -1,7 +1,8 @@
 // rs-stems: the Song Stems mod's helper (stems/README.md has the contract with the mod). It decodes the song the game
-// is about to play (Wwise Vorbis, wwise_vorbis.c), separates it with htdemucs_6s converted to Core ML on the Neural
-// Engine (the steps around the model in stems_dsp.c), and writes the song without the guitar or the bass into a file
-// the mod maps, from the start, while it works. Finished songs are kept as AAC in a cache of a fixed size.
+// is about to play (Wwise Vorbis, wwise_vorbis.c), separates it with htdemucs_6s (the steps around the model in
+// stems_dsp.c; the model itself on the Neural Engine on macOS, on the CPU on Linux: stems_platform.h), and writes the
+// song without the guitar or the bass into a file the mod maps, from the start, while it works. Finished songs are kept
+// in a cache of a fixed size (AAC on macOS, Opus on Linux).
 //
 //   rs-stems serve                                   what the game starts: commands from the FIFO, until they stop
 //   rs-stems warm                                    load the model once (the first load compiles it) and time it
@@ -10,10 +11,7 @@
 //
 // RS_STEMS_HOME (the helper and the model), RS_STEMS_CACHE (the cache, codebooks.bin, the FIFO and work/), and
 // RS_STEMS_OVERLAP (between segments, default 0.25) change the defaults.
-#import <Accelerate/Accelerate.h>
-#import <AudioToolbox/AudioToolbox.h>
-#import <CoreML/CoreML.h>
-#import <Foundation/Foundation.h>
+#define _GNU_SOURCE  // (Linux: strsep, getloadavg, flock)
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -35,6 +33,7 @@
 #include <unistd.h>
 
 #include "stems_dsp.h"
+#include "stems_platform.h"
 #include "wwise_vorbis.h"
 
 enum { PART_GUITAR, PART_BASS };
@@ -45,7 +44,6 @@ static const int PART_SOURCE[] = {4, 1};  // htdemucs_6s's sources: drums, bass,
 #define STATE_DONE 1
 #define STATE_FAILED 2
 #define HEARTBEAT_TIMEOUT 10.0
-#define MODEL_NAME "htdemucs_6s.mlmodelc"
 #define LOG_MAX (1 << 20)
 
 #define FAIL(...)                       \
@@ -140,6 +138,69 @@ static float overlap(void) {
   const char *e = getenv("RS_STEMS_OVERLAP");
   float v = e && *e ? strtof(e, NULL) : 0.25f;
   return v < 0 ? 0 : v > 0.9f ? 0.9f : v;
+}
+
+// A thread of the helper's, out of the game's way (platform_thread_attr). 0 when it's started.
+static int start_thread(pthread_t *t, void *(*fn)(void *), void *arg) {
+  pthread_attr_t a;
+  pthread_attr_init(&a);
+  platform_thread_attr(&a);
+  int rc = pthread_create(t, &a, fn, arg);
+  pthread_attr_destroy(&a);
+  return rc;
+}
+
+// A serial queue: its tasks run one after another, in the order they were put, on a thread of its own
+typedef struct task {
+  void (*fn)(void *);
+  void *arg;
+  struct task *next;
+} task;
+
+typedef struct {
+  pthread_mutex_t lock;
+  pthread_cond_t more;
+  task *head, *tail;
+} queue;
+
+static void *queue_main(void *p) {
+  queue *q = p;
+  for (;;) {
+    pthread_mutex_lock(&q->lock);
+    while (!q->head) pthread_cond_wait(&q->more, &q->lock);
+    task *t = q->head;
+    q->head = t->next;
+    if (!q->head) q->tail = NULL;
+    pthread_mutex_unlock(&q->lock);
+    t->fn(t->arg);
+    free(t);
+  }
+  return NULL;
+}
+
+static int queue_start(queue *q) {
+  pthread_t t;
+  pthread_mutex_init(&q->lock, NULL);
+  pthread_cond_init(&q->more, NULL);
+  if (start_thread(&t, queue_main, q)) return -1;
+  pthread_detach(t);
+  return 0;
+}
+
+// 0 when it's queued (the task then owns arg), -1 out of memory
+static int queue_put(queue *q, void (*fn)(void *), void *arg) {
+  task *t = malloc(sizeof *t);
+  if (!t) return -1;
+  *t = (task){fn, arg, NULL};
+  pthread_mutex_lock(&q->lock);
+  if (q->tail)
+    q->tail->next = t;
+  else
+    q->head = t;
+  q->tail = t;
+  pthread_cond_signal(&q->more);
+  pthread_mutex_unlock(&q->lock);
+  return 0;
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -283,56 +344,9 @@ static void pcm_close(pcm_out *p) {
 // ------------------------------------------------------------------------------------------------
 // The model
 // ------------------------------------------------------------------------------------------------
-static MLModel *g_model;
 static double g_model_load_s;
 
-static int model_load(char *err, size_t errlen) {
-  if (g_model) return 0;
-  @autoreleasepool {
-    double t = now();
-    NSError *e = nil;
-    NSString *path = [NSString stringWithFormat:@"%s/%s", g_home, MODEL_NAME];
-    if (![[NSFileManager defaultManager] fileExistsAtPath:path])
-      FAIL("no model at %s (stems/install.sh)", path.UTF8String);
-    MLModelConfiguration *cfg = [[MLModelConfiguration alloc] init];
-    cfg.computeUnits = MLComputeUnitsCPUAndNeuralEngine;  // never the GPU, which the game draws with
-    g_model = [MLModel modelWithContentsOfURL:[NSURL fileURLWithPath:path] configuration:cfg error:&e];
-    if (!g_model) FAIL("the model doesn't load: %s", e.localizedDescription.UTF8String);
-    g_model_load_s = now() - t;
-  }
-  return 0;
-}
-
-static int model_predict(float *x, float *xt, MLMultiArray *__strong *xo, MLMultiArray *__strong *xto, char *err,
-                         size_t errlen) {
-  @autoreleasepool {
-    NSError *e = nil;
-    MLMultiArray *ax = [[MLMultiArray alloc] initWithDataPointer:x
-                                                           shape:@[ @1, @4, @FRAMES, @BINS ]
-                                                        dataType:MLMultiArrayDataTypeFloat32
-                                                         strides:@[ @(4 * SPEC_PLANE), @(SPEC_PLANE), @BINS, @1 ]
-                                                     deallocator:nil
-                                                           error:&e];
-    MLMultiArray *at = [[MLMultiArray alloc] initWithDataPointer:xt
-                                                           shape:@[ @1, @2, @FOLD_ROWS, @FOLD_W ]
-                                                        dataType:MLMultiArrayDataTypeFloat32
-                                                         strides:@[ @(2 * FOLD), @(FOLD), @FOLD_W, @1 ]
-                                                     deallocator:nil
-                                                           error:&e];
-    if (!ax || !at) FAIL("the model's inputs: %s", e.localizedDescription.UTF8String);
-    MLDictionaryFeatureProvider *in = [[MLDictionaryFeatureProvider alloc] initWithDictionary:@{@"x" : ax, @"xt" : at}
-                                                                                         error:&e];
-    id<MLFeatureProvider> out = in ? [g_model predictionFromFeatures:in error:&e] : nil;
-    if (!out) FAIL("the model: %s", e.localizedDescription.UTF8String);
-    *xo = [out featureValueForName:@"x_out"].multiArrayValue;
-    *xto = [out featureValueForName:@"xt_out"].multiArrayValue;
-    if (!*xo || !*xto || (*xo).dataType != MLMultiArrayDataTypeFloat32 ||
-        (*xto).dataType != MLMultiArrayDataTypeFloat32 || (*xo).strides[3].intValue != 1 ||
-        (*xto).strides[3].intValue != 1)
-      FAIL("the model's outputs aren't the float32 x_out and xt_out this expects");
-  }
-  return 0;
-}
+static int load_model(char *err, size_t errlen) { return model_load(g_home, &g_model_load_s, err, errlen); }
 
 // ------------------------------------------------------------------------------------------------
 // Separation: segments of 7.8 s, cut and cross-faded as demucs' apply_model does, the model on one segment while
@@ -400,29 +414,19 @@ static void finish_upto(sep *c, size_t upto) {
   if (!c->t_first && (ready >= 30 * (size_t)s->rate || ready == s->frames)) c->t_first = now() - c->started;
 }
 
-static void post_segment(sep *c, int k, MLMultiArray *xo, MLMultiArray *xto) {
-  NSArray<NSNumber *> *sx = xo.strides, *stt = xto.strides;
-  int src = c->source;
-  [xo getBytesWithHandler:^(const void *xb, NSInteger xsize) {
-    [xto getBytesWithHandler:^(const void *tb, NSInteger tsize) {
-      (void)xsize;
-      (void)tsize;
-      const float *xf = xb, *tf = tb;
-      size_t cs = sx[1].unsignedLongValue, rs = sx[2].unsignedLongValue;
-      size_t tcs = stt[1].unsignedLongValue, trs = stt[2].unsignedLongValue;
-      const float *spec[4], *wave[2];
-      for (int i = 0; i < 4; i++) spec[i] = xf + (size_t)(4 * src + i) * cs;
-      for (int i = 0; i < 2; i++) {
-        const float *p = tf + (size_t)(2 * src + i) * tcs;
-        if (trs != FOLD_W) {  // rows with padding: gather them
-          for (int r = 0; r < FOLD_ROWS; r++) memcpy(c->wave[i] + r * FOLD_W, p + r * trs, FOLD_W * sizeof(float));
-          p = c->wave[i];
-        }
-        wave[i] = p;
-      }
-      seg_post(c->post, spec, rs, wave, &c->st[k], c->res[0], c->res[1]);
-    }];
-  }];
+typedef struct {
+  sep *c;
+  int k;
+} post_ctx;
+
+static void post_read(void *ctx, const float *const spec[4], size_t row_stride, const float *const wave[2]) {
+  post_ctx *p = ctx;
+  seg_post(p->c->post, spec, row_stride, wave, &p->c->st[p->k], p->c->res[0], p->c->res[1]);
+}
+
+static void post_segment(sep *c, int k, model_out *mo) {
+  post_ctx p = {c, k};
+  model_read(mo, c->source, c->wave, post_read, &p);
   size_t o = (size_t)k * c->stride, len = c->n44 - o < SEG ? c->n44 - o : SEG, d = (SEG - len) / 2;  // center_trim
   for (size_t i = 0; i < len; i++) {
     float w = seg_weight((int)i);
@@ -517,37 +521,60 @@ static int sep_setup(sep *c, char *err, size_t errlen) {
          (!c->resample || c->stem[i]);
   }
   if (!ok) FAIL("out of memory for %zu frames", c->n44);
-  float neg = -c->mean;
-  for (int ch = 0; ch < 2; ch++) {
-    vDSP_vsadd(c->norm[ch], 1, &neg, c->norm[ch], 1, c->n44);
-    vDSP_vsdiv(c->norm[ch], 1, &c->std, c->norm[ch], 1, c->n44);
-  }
+  for (int ch = 0; ch < 2; ch++) vec_norm(c->norm[ch], c->n44, c->mean, c->std);
   return 0;
+}
+
+typedef struct {
+  sep *c;
+  int k;
+  model_out *o;
+} seg_job;
+
+static void *prep_main(void *p) {
+  seg_job *j = p;
+  prep_segment(j->c, j->k);
+  return NULL;
+}
+
+static void *post_main(void *p) {
+  seg_job *j = p;
+  post_segment(j->c, j->k, j->o);
+  return NULL;
 }
 
 // 0 done, 1 stopped for a newer song, -1 failed
 static int separate_song(sep *c, char *err, size_t errlen) {
   if (sep_setup(c, err, errlen)) return -1;
-  dispatch_queue_t q = dispatch_get_global_queue(QOS_CLASS_UTILITY, 0);
-  __block MLMultiArray *prev_x = nil, *prev_xt = nil;
+  model_out *prev = NULL;
+  int rc = 0;
   prep_segment(c, 0);
   for (int k = 0; k <= c->nseg; k++) {
-    if (superseded(c)) return 1;
-    dispatch_group_t g = dispatch_group_create();
-    if (k + 1 < c->nseg) dispatch_group_async(g, q, ^{ prep_segment(c, k + 1); });
-    if (k > 0) {
-      MLMultiArray *a = prev_x, *b = prev_xt;
-      dispatch_group_async(g, q, ^{ post_segment(c, k - 1, a, b); });
+    if (superseded(c)) {
+      rc = 1;
+      break;
     }
-    MLMultiArray *xo = nil, *xto = nil;
-    int bad = k < c->nseg && model_predict(c->x[k & 1], c->xt[k & 1], &xo, &xto, err, errlen);
-    dispatch_group_wait(g, DISPATCH_TIME_FOREVER);
-    if (bad) return -1;
-    prev_x = xo;
-    prev_xt = xto;
+    // the next segment prepared and the last one finished, each on a thread of its own, while the model runs
+    seg_job pj = {c, k + 1, NULL}, fj = {c, k - 1, prev};
+    pthread_t pt, ft;
+    int prep = k + 1 < c->nseg, post = k > 0;
+    int prep_t = prep && !start_thread(&pt, prep_main, &pj), post_t = post && !start_thread(&ft, post_main, &fj);
+    if (prep && !prep_t) prep_segment(c, k + 1);  // (no thread to be had: here, before the model)
+    if (post && !post_t) post_segment(c, k - 1, prev);
+    model_out *o = NULL;
+    int bad = k < c->nseg && model_predict(c->x[k & 1], c->xt[k & 1], &o, err, errlen);
+    if (prep_t) pthread_join(pt, NULL);
+    if (post_t) pthread_join(ft, NULL);
+    model_release(prev);
+    prev = o;
+    if (bad) {
+      rc = -1;
+      break;
+    }
   }
-  c->t_done = now() - c->started;
-  return 0;
+  model_release(prev);
+  if (!rc) c->t_done = now() - c->started;
+  return rc;
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -577,7 +604,7 @@ static int run_separation(const job *j, job_times *t, char *err, size_t errlen) 
   t->frames = s.frames;
   t->rate = s.rate;
   int rc = -1;
-  if (!model_load(err, errlen) &&
+  if (!load_model(err, errlen) &&
       !pcm_create(&out, j->pcm, j->id, j->part, s.rate, s.channels, s.frames, err, errlen)) {
     c.s = &s;
     c.out = &out;
@@ -613,8 +640,8 @@ static pthread_mutex_t g_ix_lock = PTHREAD_MUTEX_INITIALIZER;
 static _Atomic uint64_t g_budget = 500ull * 1000000;
 static _Atomic uint32_t g_playing;  // the song asked for last, which is never removed
 
-static void m4a_path(char *out, size_t n, uint32_t id, int part, const char *suffix) {
-  snprintf(out, n, "%s/%u.%s%s.m4a", g_cache, id, PART_NAME[part], suffix);
+static void cache_path(char *out, size_t n, uint32_t id, int part, const char *suffix) {
+  snprintf(out, n, "%s/%u.%s%s%s", g_cache, id, PART_NAME[part], CACHE_EXT, suffix);
 }
 
 static int part_of(const char *s) { return !strcmp(s, "guitar") ? PART_GUITAR : !strcmp(s, "bass") ? PART_BASS : -1; }
@@ -649,7 +676,7 @@ static entry *index_add(uint32_t id, int part) {
 
 static void index_remove(entry *e) {
   char path[PATH_MAX];
-  m4a_path(path, sizeof path, e->id, e->part, "");
+  cache_path(path, sizeof path, e->id, e->part, "");
   unlink(path);
   *e = g_ix[--g_nix];
 }
@@ -667,7 +694,7 @@ static void index_load(void) {
     struct stat st;
     if (sscanf(line, "%u\t%15[a-z]\t%llu\t%u\t%lld", &id, part, &bytes, &plays, &last) != 5 || part_of(part) < 0)
       continue;
-    m4a_path(path, sizeof path, id, part_of(part), "");
+    cache_path(path, sizeof path, id, part_of(part), "");
     if (stat(path, &st)) continue;
     entry *e = index_add(id, part_of(part));
     if (e) *e = (entry){id, part_of(part), (uint64_t)st.st_size, plays, last};
@@ -677,8 +704,8 @@ static void index_load(void) {
   for (struct dirent *de; d && (de = readdir(d));) {
     unsigned id;
     char part[16], rest[16];
-    if (sscanf(de->d_name, "%u.%15[a-z]%15s", &id, part, rest) != 3 || strstr(de->d_name, ".m4a") == NULL) continue;
-    if (!strcmp(rest, ".m4a") && part_of(part) >= 0 && index_find(id, part_of(part))) continue;
+    if (sscanf(de->d_name, "%u.%15[a-z]%15s", &id, part, rest) != 3 || strstr(de->d_name, CACHE_EXT) == NULL) continue;
+    if (!strcmp(rest, CACHE_EXT) && part_of(part) >= 0 && index_find(id, part_of(part))) continue;
     snprintf(path, sizeof path, "%s/%s", g_cache, de->d_name);
     unlink(path);
   }
@@ -706,43 +733,47 @@ static void evict_locked(void) {
   index_save();
 }
 
-static int encode_m4a(const char *path, const int16_t *pcm, uint32_t frames, uint32_t ch, uint32_t rate, char *err,
-                      size_t errlen) {
-  AudioStreamBasicDescription aac = {.mSampleRate = rate, .mFormatID = kAudioFormatMPEG4AAC, .mChannelsPerFrame = ch};
-  AudioStreamBasicDescription lin = {.mSampleRate = rate,
-                                     .mFormatID = kAudioFormatLinearPCM,
-                                     .mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,
-                                     .mBytesPerPacket = 2 * ch,
-                                     .mFramesPerPacket = 1,
-                                     .mBytesPerFrame = 2 * ch,
-                                     .mChannelsPerFrame = ch,
-                                     .mBitsPerChannel = 16};
-  CFURLRef url = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)path, (CFIndex)strlen(path), false);
-  ExtAudioFileRef f = NULL;
-  OSStatus st = ExtAudioFileCreateWithURL(url, kAudioFileM4AType, &aac, NULL, kAudioFileFlags_EraseFile, &f);
-  CFRelease(url);
-  if (st) FAIL("can't create %s (%d)", path, (int)st);
-  st = ExtAudioFileSetProperty(f, kExtAudioFileProperty_ClientDataFormat, sizeof lin, &lin);
-  AudioConverterRef conv = NULL;
-  UInt32 size = sizeof conv, rate_bits = ch == 1 ? 128000 : 256000;
-  if (!st) st = ExtAudioFileGetProperty(f, kExtAudioFileProperty_AudioConverter, &size, &conv);
-  if (!st) st = AudioConverterSetProperty(conv, kAudioConverterEncodeBitRate, sizeof rate_bits, &rate_bits);
-  CFArrayRef config = NULL;
-  if (!st) st = ExtAudioFileSetProperty(f, kExtAudioFileProperty_ConverterConfig, sizeof config, &config);
-  for (uint32_t done = 0; !st && done < frames;) {
-    uint32_t n = frames - done < 32768 ? frames - done : 32768;
-    AudioBufferList abl = {1, {{ch, n * 2 * ch, (void *)(pcm + (size_t)done * ch)}}};
-    st = ExtAudioFileWrite(f, n, &abl);
-    done += n;
-  }
-  OSStatus st2 = ExtAudioFileDispose(f);
-  if (st || st2) FAIL("AAC encoding failed (%d)", (int)(st ? st : st2));
-  return 0;
-}
-
 // After a separation: the song without the part from its finished .pcm (mapped here, so a newer .pcm in its place
 // doesn't matter) into the cache, on the cache's own queue so the next song doesn't wait for it
-static void cache_store(dispatch_queue_t q, const char *pcm_path, uint32_t id, int part, int64_t asked) {
+typedef struct {
+  uint8_t *base;
+  size_t size;
+  uint32_t id;
+  int part;
+  int64_t asked;
+} store_job;
+
+static void store_main(void *p) {
+  store_job *j = p;
+  uint32_t h[5];
+  memcpy(h, j->base + 16, sizeof h);  // rate, channels, total, state, ready
+  char tmp[PATH_MAX], path[PATH_MAX], err[256];
+  cache_path(tmp, sizeof tmp, j->id, j->part, ".new");
+  cache_path(path, sizeof path, j->id, j->part, "");
+  double t = now();
+  struct stat ms;
+  if (h[3] == STATE_DONE &&
+      !cache_encode(tmp, (const int16_t *)(j->base + HEADER), h[2], h[1], h[0], err, sizeof err) &&
+      !rename(tmp, path) && !stat(path, &ms)) {
+    pthread_mutex_lock(&g_ix_lock);
+    entry *e = index_add(j->id, j->part);
+    if (e) {
+      e->bytes = (uint64_t)ms.st_size;
+      e->plays++;
+      e->last = j->asked;
+    }
+    say("cache: %u %s stored, %.1f MB in %.1f s", j->id, PART_NAME[j->part], ms.st_size / 1e6, now() - t);
+    evict_locked();
+    pthread_mutex_unlock(&g_ix_lock);
+  } else {
+    unlink(tmp);
+    say("cache: %u %s not stored: %s", j->id, PART_NAME[j->part], h[3] == STATE_DONE ? err : "not finished");
+  }
+  munmap(j->base, j->size);
+  free(j);
+}
+
+static void cache_store(queue *q, const char *pcm_path, uint32_t id, int part, int64_t asked) {
   int fd = open(pcm_path, O_RDONLY);
   struct stat st;
   if (fd < 0 || fstat(fd, &st) || st.st_size < HEADER) {
@@ -753,68 +784,28 @@ static void cache_store(dispatch_queue_t q, const char *pcm_path, uint32_t id, i
   uint8_t *base = mmap(NULL, size, PROT_READ, MAP_SHARED, fd, 0);
   close(fd);
   if (base == MAP_FAILED) return;
-  dispatch_async(q, ^{
-    uint32_t h[5];
-    memcpy(h, base + 16, sizeof h);  // rate, channels, total, state, ready
-    char tmp[PATH_MAX], path[PATH_MAX], err[256];
-    m4a_path(tmp, sizeof tmp, id, part, ".new");
-    m4a_path(path, sizeof path, id, part, "");
-    double t = now();
-    struct stat ms;
-    if (h[3] == STATE_DONE &&
-        !encode_m4a(tmp, (const int16_t *)(base + HEADER), h[2], h[1], h[0], err, sizeof err) && !rename(tmp, path) &&
-        !stat(path, &ms)) {
-      pthread_mutex_lock(&g_ix_lock);
-      entry *e = index_add(id, part);
-      if (e) {
-        e->bytes = (uint64_t)ms.st_size;
-        e->plays++;
-        e->last = asked;
-      }
-      say("cache: %u %s stored, %.1f MB in %.1f s", id, PART_NAME[part], ms.st_size / 1e6, now() - t);
-      evict_locked();
-      pthread_mutex_unlock(&g_ix_lock);
-    } else {
-      unlink(tmp);
-      say("cache: %u %s not stored: %s", id, PART_NAME[part], h[3] == STATE_DONE ? err : "not finished");
-    }
+  store_job *j = malloc(sizeof *j);
+  if (j) *j = (store_job){base, size, id, part, asked};
+  if (!j || queue_put(q, store_main, j)) {
+    free(j);
     munmap(base, size);
-  });
+    say("cache: %u %s not stored: out of memory", id, PART_NAME[part]);
+  }
 }
 
 // A cached song decoded into the .pcm, ready frames as they come. 0 done, 1 superseded, -1 not usable.
-static int from_cache(const job *j, const char *m4a, char *err, size_t errlen) {
+static int from_cache(const job *j, const char *path, char *err, size_t errlen) {
   size_t wl = 0;
   uint8_t *w = read_all(j->wem, &wl);
   ww_audio h;
   int bad = !w || ww_probe(w, wl, &h, err, errlen);
   free(w);
   if (bad) return -1;
-  CFURLRef url = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)m4a, (CFIndex)strlen(m4a), false);
-  ExtAudioFileRef f = NULL;
-  OSStatus st = ExtAudioFileOpenURL(url, &f);
-  CFRelease(url);
-  if (st) FAIL("can't open %s (%d)", m4a, (int)st);
-  AudioStreamBasicDescription ff = {0};
-  UInt32 size = sizeof ff;
-  st = ExtAudioFileGetProperty(f, kExtAudioFileProperty_FileDataFormat, &size, &ff);
-  if (st || (uint32_t)ff.mSampleRate != h.rate || ff.mChannelsPerFrame != h.channels) {
-    ExtAudioFileDispose(f);
-    FAIL("%s doesn't fit the song", m4a);
-  }
-  AudioStreamBasicDescription lin = {.mSampleRate = h.rate,
-                                     .mFormatID = kAudioFormatLinearPCM,
-                                     .mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,
-                                     .mBytesPerPacket = 2 * h.channels,
-                                     .mFramesPerPacket = 1,
-                                     .mBytesPerFrame = 2 * h.channels,
-                                     .mChannelsPerFrame = h.channels,
-                                     .mBitsPerChannel = 16};
+  cache_reader *r = cache_open(path, h.rate, h.channels, err, errlen);
+  if (!r) return -1;
   pcm_out out = {0};
-  if (ExtAudioFileSetProperty(f, kExtAudioFileProperty_ClientDataFormat, sizeof lin, &lin) ||
-      pcm_create(&out, j->pcm, j->id, j->part, h.rate, h.channels, h.frames, err, errlen)) {
-    ExtAudioFileDispose(f);
-    if (!*err) snprintf(err, errlen, "can't decode %s", m4a);
+  if (pcm_create(&out, j->pcm, j->id, j->part, h.rate, h.channels, h.frames, err, errlen)) {
+    cache_close(r);
     return -1;
   }
   uint32_t got = 0;
@@ -824,16 +815,16 @@ static int from_cache(const job *j, const char *m4a, char *err, size_t errlen) {
       rc = 1;
       break;
     }
-    UInt32 n = h.frames - got < 65536 ? h.frames - got : 65536;
-    AudioBufferList abl = {1, {{h.channels, n * 2 * h.channels, pcm_data(&out) + (size_t)got * h.channels}}};
-    if (ExtAudioFileRead(f, &n, &abl) || !n) break;
+    uint32_t n = h.frames - got < 65536 ? h.frames - got : 65536;
+    n = cache_read(r, pcm_data(&out) + (size_t)got * h.channels, n);
+    if (!n) break;
     got += n;
     pcm_ready(&out, got);
   }
-  ExtAudioFileDispose(f);
+  cache_close(r);
   if (!rc) {
     // short: the mod plays the rest of the song as it is
-    if (got < h.frames) say("cache: %s ends %u frames before the song does", m4a, h.frames - got);
+    if (got < h.frames) say("cache: %s ends %u frames before the song does", path, h.frames - got);
     pcm_state(&out, got < h.frames ? STATE_FAILED : STATE_DONE);
   }
   pcm_close(&out);
@@ -843,20 +834,20 @@ static int from_cache(const job *j, const char *m4a, char *err, size_t errlen) {
 // ------------------------------------------------------------------------------------------------
 // serve
 // ------------------------------------------------------------------------------------------------
-static dispatch_queue_t g_jobq, g_cacheq;
+static queue g_jobq, g_cacheq;
 static char g_last_pcm[PATH_MAX];  // the helper keeps one .pcm (the job queue's)
 static _Atomic uint64_t g_finished;  // the last job that ran to its end
 
 static void run_job(job *j) {
   if (atomic_load(&g_gen) != j->gen) return;  // a newer song was asked for before this one started
-  char m4a[PATH_MAX], err[512] = "";
+  char cached_path[PATH_MAX], err[512] = "";
   if (*g_last_pcm && strcmp(g_last_pcm, j->pcm)) unlink(g_last_pcm);
   snprintf(g_last_pcm, sizeof g_last_pcm, "%s", j->pcm);
   say("separate %s (%u) without the %s, load %.2f", j->key, j->id, PART_NAME[j->part], load1());
-  m4a_path(m4a, sizeof m4a, j->id, j->part, "");
+  cache_path(cached_path, sizeof cached_path, j->id, j->part, "");
   pthread_mutex_lock(&g_ix_lock);
   entry *e = index_find(j->id, j->part);
-  int cached = e && !access(m4a, R_OK);
+  int cached = e && !access(cached_path, R_OK);
   if (cached) {
     e->plays++;
     e->last = j->asked_unix;
@@ -864,7 +855,7 @@ static void run_job(job *j) {
   }
   pthread_mutex_unlock(&g_ix_lock);
   if (cached) {
-    int rc = from_cache(j, m4a, err, sizeof err);
+    int rc = from_cache(j, cached_path, err, sizeof err);
     if (rc >= 0) {
       say(rc ? "  stopped for a newer song" : "  from the cache in %.2f s", now() - j->asked);
       if (!rc) atomic_store(&g_finished, j->gen);
@@ -885,9 +876,30 @@ static void run_job(job *j) {
   } else {
     say("  %u frames at %u Hz decoded in %.2f s; first 30 s ready in %.2f s, all in %.2f s (%d segments)", t.frames,
         t.rate, t.decode_s, t.first_s, t.done_s, t.segments);
-    cache_store(g_cacheq, j->pcm, j->id, j->part, j->asked_unix);
+    cache_store(&g_cacheq, j->pcm, j->id, j->part, j->asked_unix);
   }
   atomic_store(&g_finished, j->gen);
+}
+
+static void job_main(void *p) {
+  run_job(p);
+  free(p);
+}
+
+static void evict_main(void *p) {
+  (void)p;
+  pthread_mutex_lock(&g_ix_lock);
+  evict_locked();
+  pthread_mutex_unlock(&g_ix_lock);
+}
+
+static void load_main(void *p) {
+  (void)p;
+  char err[512];
+  if (load_model(err, sizeof err))
+    say("%s", err);
+  else
+    say("model loaded in %.2f s", g_model_load_s);
 }
 
 static void clean_work(void) {
@@ -914,11 +926,7 @@ static void command(char *line, uint32_t *cur_id, int *cur_part) {
     if ((uint64_t)mb * 1000000 != atomic_load(&g_budget)) {
       atomic_store(&g_budget, (uint64_t)mb * 1000000);
       say("cache budget %ld MB", mb);
-      dispatch_async(g_cacheq, ^{
-        pthread_mutex_lock(&g_ix_lock);
-        evict_locked();
-        pthread_mutex_unlock(&g_ix_lock);
-      });
+      queue_put(&g_cacheq, evict_main, NULL);
     }
     return;
   }
@@ -943,10 +951,10 @@ static void command(char *line, uint32_t *cur_id, int *cur_part) {
     atomic_store(&g_playing, id);
     *cur_id = id;
     *cur_part = part;
-    dispatch_async(g_jobq, ^{
-      run_job(j);
+    if (queue_put(&g_jobq, job_main, j)) {
+      say("separate %u %s: out of memory", id, f[3]);
       free(j);
-    });
+    }
     return;
   }
   say("unknown command: %s", f[0]);
@@ -984,17 +992,11 @@ static int serve(void) {
   pthread_mutex_lock(&g_ix_lock);
   index_load();
   pthread_mutex_unlock(&g_ix_lock);
-  dispatch_queue_attr_t utility =
-      dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0);  // out of the game's way
-  g_jobq = dispatch_queue_create("rs-stems.jobs", utility);
-  g_cacheq = dispatch_queue_create("rs-stems.cache", utility);
-  dispatch_async(g_jobq, ^{
-    char err[512];
-    if (model_load(err, sizeof err))
-      say("%s", err);
-    else
-      say("model loaded in %.2f s", g_model_load_s);
-  });
+  // the jobs and the cache, each on a queue of its own, out of the game's way (platform_thread_attr)
+  if (queue_start(&g_jobq) || queue_start(&g_cacheq) || queue_put(&g_jobq, load_main, NULL)) {
+    say("can't start the helper's threads");
+    return 1;
+  }
   char buf[8192];
   size_t have = 0;
   uint32_t cur_id = 0;
@@ -1030,22 +1032,38 @@ static int warm(void) {
   char err[512];
   printf("load %.2f; model %s/%s\n", load1(), g_home, MODEL_NAME);
   fflush(stdout);
-  if (model_load(err, sizeof err)) {
+  if (load_model(err, sizeof err)) {
     fprintf(stderr, "rs-stems: %s\n", err);
     return 1;
   }
   printf("model loaded in %.2f s\n", g_model_load_s);
   float *x = calloc(4 * (size_t)SPEC_PLANE, sizeof(float)), *xt = calloc(2 * (size_t)FOLD, sizeof(float));
-  MLMultiArray *xo = nil, *xto = nil;
+  model_out *o = NULL;
   double t = now();
-  if (!x || !xt || model_predict(x, xt, &xo, &xto, err, sizeof err)) {
+  if (!x || !xt || model_predict(x, xt, &o, err, sizeof err)) {
     fprintf(stderr, "rs-stems: %s\n", x && xt ? err : "out of memory");
     return 1;
   }
   printf("first segment in %.2f s\n", now() - t);
+  model_release(o);
   free(x);
   free(xt);
   return 0;
+}
+
+typedef struct {
+  job j;
+  job_times t;
+  int rc;
+} once;
+
+static void *once_main(void *p) {
+  once *o = p;
+  char e[512];
+  o->j.asked = now();
+  o->rc = run_separation(&o->j, &o->t, e, sizeof e);
+  if (o->rc) fprintf(stderr, "rs-stems: %s\n", e);
+  return NULL;
 }
 
 static int separate_once(const char *wem, const char *id, const char *part, const char *out) {
@@ -1060,25 +1078,22 @@ static int separate_once(const char *wem, const char *id, const char *part, cons
   }
   printf("load %.2f; overlap %.2f\n", load1(), overlap());
   char err[512];
-  if (model_load(err, sizeof err)) {
+  if (load_model(err, sizeof err)) {
     fprintf(stderr, "rs-stems: %s\n", err);
     return 1;
   }
   printf("model loaded in %.2f s\n", g_model_load_s);
   fflush(stdout);
-  __block int rc = 0;
-  __block job_times t = {0};
-  dispatch_semaphore_t done = dispatch_semaphore_create(0);
-  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-    char e[512];
-    job jj = j;
-    jj.asked = now();
-    rc = run_separation(&jj, &t, e, sizeof e);
-    if (rc) fprintf(stderr, "rs-stems: %s\n", e);
-    dispatch_semaphore_signal(done);
-  });
-  dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
-  if (rc) return 1;
+  // on a thread of the helper's, as the job queue runs it
+  once o = {j, {0}, 0};
+  pthread_t th;
+  if (start_thread(&th, once_main, &o)) {
+    fprintf(stderr, "rs-stems: can't start a thread\n");
+    return 1;
+  }
+  pthread_join(th, NULL);
+  job_times t = o.t;
+  if (o.rc) return 1;
   struct rusage ru;
   getrusage(RUSAGE_SELF, &ru);
   printf("%u frames at %u Hz decoded in %.2f s; first 30 s ready in %.2f s, all in %.2f s (%d segments); "
@@ -1118,16 +1133,16 @@ static int decode_once(const char *wem, const char *out) {
 }
 
 int main(int argc, char **argv) {
-  @autoreleasepool {
-    folders();
-    if (argc == 2 && !strcmp(argv[1], "serve")) return serve();
-    if (argc == 2 && !strcmp(argv[1], "warm")) return warm();
-    if (argc == 6 && !strcmp(argv[1], "separate")) return separate_once(argv[2], argv[3], argv[4], argv[5]);
-    if (argc == 4 && !strcmp(argv[1], "decode")) return decode_once(argv[2], argv[3]);
-    fprintf(stderr,
-            "usage: rs-stems serve | warm | separate <wem> <file id> <guitar|bass> <out.pcm> | decode <wem> <out.wav>\n"
-            "  helper and model: %s\n  cache: %s\n",
-            g_home, g_cache);
-    return 2;
-  }
+  folders();
+  int serving = argc == 2 && !strcmp(argv[1], "serve");
+  platform_init(serving);
+  if (serving) return serve();
+  if (argc == 2 && !strcmp(argv[1], "warm")) return warm();
+  if (argc == 6 && !strcmp(argv[1], "separate")) return separate_once(argv[2], argv[3], argv[4], argv[5]);
+  if (argc == 4 && !strcmp(argv[1], "decode")) return decode_once(argv[2], argv[3]);
+  fprintf(stderr,
+          "usage: rs-stems serve | warm | separate <wem> <file id> <guitar|bass> <out.pcm> | decode <wem> <out.wav>\n"
+          "  helper and model: %s\n  cache: %s\n",
+          g_home, g_cache);
+  return 2;
 }

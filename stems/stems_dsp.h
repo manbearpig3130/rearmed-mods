@@ -1,7 +1,7 @@
-// What rs-stems does around the Core ML model, on the CPU with Accelerate: htdemucs_6s's spectrogram and normalisation
-// for one segment before the model, the inverse spectrogram after it, and a resampler for songs that aren't at the
-// model's 44.1 kHz. The split is the one stems/convert/htcore.py makes: everything with complex numbers, padding or
-// statistics over the whole segment stays out of the model.
+// What rs-stems does around the model, on the CPU (with Accelerate on macOS): htdemucs_6s's spectrogram and
+// normalisation for one segment before the model, the inverse spectrogram after it, and a resampler for songs that
+// aren't at the model's 44.1 kHz. The split is the one stems/convert/htcore.py makes: everything with complex numbers,
+// padding or statistics over the whole segment stays out of the model.
 #ifndef STEMS_DSP_H
 #define STEMS_DSP_H
 #include <stddef.h>
@@ -36,6 +36,9 @@ void seg_pre(stft *s, const float *left, const float *right, float *x, float *xt
 // the model's frequency output (rows of BINS, row_stride apart); wave, its 2 planes of the time output (FOLD long).
 void seg_post(stft *s, const float *const spec[4], size_t row_stride, const float *const wave[2], const seg_stats *st,
               float *left, float *right);
+
+// x = (x - mean) / div, in place
+void vec_norm(float *x, size_t n, float mean, float div);
 
 // The cross-fade apply_model gives each segment's output: a triangle over the segment, 1 at its middle
 float seg_weight(int i);
