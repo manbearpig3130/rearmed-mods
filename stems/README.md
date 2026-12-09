@@ -75,11 +75,11 @@ header, then renamed over the old one, which removes the old one in the same ste
 inode and maps it again, while a mapping of the old one stays readable.
 
 Frame N of the file is frame N of the song as the game's decoder gives it (the hook's position), so the mod mixes a
-block at its position without searching. A song in the cache is decoded from its `.m4a` (Linux: `.opus`) into the same file, ready at
-once (a copy that ends before the song does leaves the ready frames where it ends, and the state failed). A new
-`separate` stops the one under way; the helper keeps one `.pcm` (the mod may still have the last one mapped: the helper
-removes it, and a mapped file stays readable), and removes any left in `work/` when it starts. The `.wem` files are the
-mod's: the helper only reads them.
+block at its position without searching. A song in the cache is decoded from its `.m4a` (Linux: `.opus`) into the same
+file, ready at once (a copy that ends before the song does leaves the ready frames where it ends, and the state failed).
+A new `separate` stops the one under way; the helper keeps one `.pcm` (the mod may still have the last one mapped: the
+helper removes it, and a mapped file stays readable), and removes any left in `work/` when it starts. The `.wem` files
+are the mod's: the helper only reads them.
 
 The cache keeps the song without the part (the backing), not the part: lossy coding hides its noise under what it codes,
 and the backing hides its own. It is AAC at 256 kbps (128 kbps mono), stored once the separation is done. On Linux it is
@@ -143,7 +143,8 @@ in place of Accelerate's (`wwise_vorbis.c`'s DCT too), within rounding of them. 
 CPU, fp32, on a third of the CPUs (1 to 4 threads; `RS_STEMS_THREADS` sets it), at the lowest priority there is
 (`SCHED_IDLE`), so the game's threads always go first. ONNX Runtime's own telemetry, on by default (Microsoft's: a
 device ID and a queue of events under `~/.cache/Microsoft`, sent over HTTPS), is turned off before it loads
-(`ORT_DISABLE_TELEMETRY`), and the network guard would stop any sending. A segment takes about 3 s on a 6-core, 35 W desktop CPU of 2020
-(4 threads): a song of 4 minutes in a little over 2 minutes, its first 30 s ready in about 20 s. Until then the song
-plays as it is. The helper takes about 2.3 GB of memory while it separates, and gives most of it back after each
-segment. The song without the guitar comes out 59 dB from demucs' own (`apply_model` in PyTorch).
+(`ORT_DISABLE_TELEMETRY`), and the network guard would stop any sending. A segment takes about 3 s on a 6-core, 35 W
+desktop CPU of 2020 (4 threads): a song of 4 minutes in a little over 2 minutes, its first 30 s ready in about 20 s.
+Until then the song plays as it is. While it separates a song of 6 minutes the helper holds 2.2 to 3 GB of memory, most
+of it the network's working memory; between songs, with the model loaded, about 400 MB. The song without the guitar
+comes out 59 dB from demucs' own (`apply_model` in PyTorch).

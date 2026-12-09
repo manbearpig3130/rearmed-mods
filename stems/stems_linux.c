@@ -135,12 +135,15 @@ static int load_locked(const char *home, double *secs, char *err, size_t errlen)
     if (st) g_ort->ReleaseStatus(st);
   }
   if (bad(g_ort->CreateSessionOptions(&so), "ONNX Runtime", err, errlen)) return -1;
-  // a pool of its own for each run's memory would keep its peak (4.6 GB) between songs; without, it's 2.3 GB at
-  // the peak and given back after each segment. Threads that sleep when there's nothing to do, not spin.
+  // Memory: no pool of its own for each run's memory, which would keep its peak between songs, and no plan of a whole
+  // run's memory made in advance ("memory pattern": one block for all of it), which with the song's own buffers took
+  // the helper to 4.2 GB for a song of 6 minutes; without the two, 3.0 GB, and a little faster. Threads that sleep
+  // when there's nothing to do, not spin.
   int rc = bad(g_ort->SetIntraOpNumThreads(so, threads()), "threads", err, errlen) ||
            bad(g_ort->SetInterOpNumThreads(so, 1), "threads", err, errlen) ||
            bad(g_ort->SetSessionGraphOptimizationLevel(so, ORT_ENABLE_ALL), "options", err, errlen) ||
            bad(g_ort->DisableCpuMemArena(so), "options", err, errlen) ||
+           bad(g_ort->DisableMemPattern(so), "options", err, errlen) ||
            bad(g_ort->AddSessionConfigEntry(so, "session.intra_op.allow_spinning", "0"), "options", err, errlen) ||
            bad(g_ort->CreateSession(g_env, path, so, &g_session), "the model doesn't load", err, errlen) ||
            bad(g_ort->CreateCpuMemoryInfo(OrtDeviceAllocator, OrtMemTypeDefault, &g_mem), "ONNX Runtime", err, errlen);
