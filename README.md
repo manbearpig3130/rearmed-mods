@@ -473,10 +473,17 @@ What each mod does, its settings, and how it differs from RSMods on Windows.
     has ended (it ends by itself while Song Stems is off). Until a
     song is ready, and without the add-on, the song plays as it is. The app carries it, with its model and Demucs'
     licence, and installs it with the mods on macOS 15 or later (its model is converted for it); the mod itself runs
-    where the game does. On Linux the AppImage carries it and installs it the same way, and it separates on the CPU,
-    at the lowest priority: a song of 4 minutes takes about 2 the first time it is played, ready from its start as it
-    goes. The part goes out once the separation is 20 seconds ahead of the song, or done; one that falls behind
-    gives the part back until it is ahead again, rather than for a moment at a time.
+    where the game does. On Linux the AppImage carries it and installs it the same way. There it separates on the
+    CPU, at the lowest priority: a song of 4 minutes takes about 2 on a 6-core CPU, but while the game plays about as
+    long as the song, so on such a CPU a song's first play mostly keeps its part (the plays after come from the
+    cache). With an NVIDIA GPU (GTX 10 or later) it separates there, a song of 6 minutes in about 10 seconds, once
+    `sh ~/.local/share/rs-rearmed/stems/gpu.sh` has set that up. It uses the system's CUDA 13 (or 12.8 or later) and
+    cuDNN 9, installed from the distribution (`sudo pacman -S cuda cudnn` on Arch), and downloads ONNX Runtime's
+    GPU package into the helper's folder (250 MB); without them it says what to install and stops. With
+    `--download` it downloads NVIDIA's own copies of CUDA and cuDNN there too (1.3 GB for an RTX 20 or later, 1.9 GB
+    for an older card), and nothing is installed on the system. AMD and Intel GPUs aren't used. The part goes out once
+    the separation is 20 seconds ahead of the song, or done; one that falls behind gives the part back until it is
+    ahead again, rather than for a moment at a time.
   * `SongStems`, `[Mod Settings] SongStemsGuitarLevel` (0), `SongStemsBassLevel` (0), `SongStemsCacheMB` (500),
     `[Audio Keybindings] SongStemVolumeKey` (4)
   * Needs RS Re-ARMed 1.12.0 (the hook point `ak_src_submit` and the codebook names).

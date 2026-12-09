@@ -155,15 +155,26 @@ song's first play is mostly as it is, and the next ones come from the cache. Unt
 of it the network's working memory; between songs, with the model loaded, about 400 MB. The song without the guitar
 comes out 59 dB from demucs' own (`apply_model` in PyTorch).
 
-With an NVIDIA GPU it can separate there instead. ONNX Runtime's GPU package goes in `gpu/` beside the helper (its
-`libonnxruntime.so.1`, `libonnxruntime_providers_shared.so` and `libonnxruntime_providers_cuda.so`, of the helper's own
-version of ONNX Runtime, for CUDA 12 or 13), and NVIDIA's CUDA runtime, cuBLAS, cuRAND, cuDNN 9 and NVRTC in
-`gpu/nvidia/` (NVIDIA's own packages of them, on PyPI): the helper opens those before ONNX Runtime's CUDA provider,
-which then finds them by name, so the system needs nothing of CUDA but the driver (without `gpu/nvidia/`, the system's
-CUDA and cuDNN). It opens ONNX Runtime from `gpu/` when that's there, else its own. As the model loads it runs a segment
-of silence on the GPU, so what the GPU can't do (a library missing or too old, too little of its memory) shows then, in
-the log, and the helper uses the CPU; a GPU that fails in the middle of a song hands the rest to the CPU too. The log
-says where the model runs. On the GPU the helper leaves the CPUs alone (no split), and `RS_STEMS_GPU=0` keeps it on the
-CPU. On an RTX 2080 Ti, with CUDA 13, a song of 6 minutes takes 10 s (its first 30 s in 2.5 s) and 16 s of CPU time,
-2.9 GB of the GPU's memory, which the helper keeps while it runs, and comes out 81 dB from the CPU's. ONNX Runtime
-1.32's CUDA 12 build needs CUDA 12.8 or later: 12.6 lacks functions it calls.
+With an NVIDIA GPU it can separate there instead, once `gpu.sh` (beside the helper) has set it up. CUDA 13 suits a
+card of compute capability 7.5 or later (RTX 20, GTX 16 and later) with a driver of 580 or later, CUDA 12 a card from
+6.0 (GTX 10) with a driver of 525 or later. `sh gpu.sh` uses the system's CUDA 13 (or 12.8 or later) and cuDNN 9, from
+the distribution (`sudo pacman -S cuda cudnn` on Arch), as the library loader finds them, and downloads only ONNX
+Runtime's GPU package (about 250 MB for CUDA 13, 470 MB for 12); without them it lists what it found, says how to
+install them, and stops. `sh gpu.sh --download` downloads NVIDIA's own copies too, with nothing installed on the system:
+about 1.3 GB (1.9 GB on disk) for CUDA 13, 1.9 GB (2.7 GB) for 12. `--cuda 12` or `13` picks the CUDA, and `--remove`
+takes it all away. Every download is pinned to its SHA-256, and at the end the model is loaded on the GPU once: a GPU
+that won't take it leaves nothing behind. The settings app's update of the helper keeps `gpu/`.
+
+ONNX Runtime's GPU package goes in `gpu/` beside the helper (its `libonnxruntime.so.1`,
+`libonnxruntime_providers_shared.so` and `libonnxruntime_providers_cuda.so`, of the helper's own version of ONNX
+Runtime, for CUDA 12 or 13), and with `--download` NVIDIA's CUDA runtime, cuBLAS, cuRAND, cuDNN 9 and NVRTC go in
+`gpu/nvidia/` (NVIDIA's own packages of them, on PyPI). The helper opens those before ONNX Runtime's CUDA provider,
+which then finds them by name; without `gpu/nvidia/` the provider finds the system's through the library loader. It
+opens ONNX Runtime from `gpu/` when that's there, else its own. As the model loads it runs a segment of silence on the
+GPU, so what the GPU can't do (a library missing or too old, too little of its memory) shows then, in the log, and the
+helper uses the CPU; a GPU that fails in the middle of a song hands the rest to the CPU too. The log says where the
+model runs. On the GPU the helper leaves the CPUs alone (no split), and `RS_STEMS_GPU=0` keeps it on the CPU. On an
+RTX 2080 Ti, with CUDA 13, a song of 6 minutes takes 10 s (its first 30 s in 2.5 s) and 16 s of CPU time, 2.9 GB of
+the GPU's memory, which the helper keeps while it runs, and comes out 81 dB from the CPU's, with NVIDIA's downloaded
+libraries and with Arch's CUDA 13.5 and cuDNN 9.29 alike. ONNX Runtime 1.32's CUDA 12 build needs CUDA 12.8 or later:
+12.6 lacks functions it calls.

@@ -90,7 +90,10 @@ sources (`stems/`, with `stems_linux.c` in the place of the Mac's Core ML and AA
 at the lowest priority, with a cache in Opus and a network guard of its own ([`stems/README.md`](../stems/README.md)).
 The AppImage carries it, as the Mac's app does, and installs it with the library into RS Re-ARMed's folder's
 `stems/`; by hand, `stems/build.sh` and `stems/install.sh` do the same, with the model `stems/convert/export_onnx.py`
-makes.
+makes. Where the Mac has the Neural Engine, Linux has the CPU, which on a 6-core CPU separates about as fast as the
+song while the game plays; an NVIDIA GPU does a song in seconds, once `gpu.sh` in the helper's folder has downloaded
+ONNX Runtime's GPU package there, for the system's CUDA and cuDNN (from the distribution), or with `--download` also
+NVIDIA's own copies of them (1.3 to 1.9 GB, with nothing installed on the system). An update of the mods keeps them.
 
 ## Not there yet
 

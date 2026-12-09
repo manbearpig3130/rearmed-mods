@@ -170,7 +170,7 @@ jobs:
           set -eu
           gui=build/linux/AppDir/usr/share/rearmed-mods/linux/gui
           # appimage.sh only warns when it leaves the helper out
-          for f in rearmed-mods.so stems/rs-stems stems/libonnxruntime.so.1 stems/htdemucs_6s.onnx; do
+          for f in rearmed-mods.so stems/rs-stems stems/gpu.sh stems/libonnxruntime.so.1 stems/htdemucs_6s.onnx; do
             [ -e "$gui/$f" ] || { echo "::error::the AppImage has no $f"; exit 1; }
           done
           # none asks for a newer C library than Ubuntu 22.04's, the oldest system the edition is for

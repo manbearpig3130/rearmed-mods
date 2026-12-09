@@ -53,7 +53,7 @@ if [ -f "$model" ]; then
   "$here/stems/build.sh"
   stems=$share/linux/gui/stems
   mkdir -p "$stems"
-  install -m 755 "$here/build/stems/rs-stems" "$stems/"
+  install -m 755 "$here/build/stems/rs-stems" "$here/stems/gpu.sh" "$stems/"
   install -m 644 "$here/build/stems/libonnxruntime.so.1" "$here/build/stems/LICENSE-onnxruntime" \
     "$here/build/stems/ThirdPartyNotices-onnxruntime.txt" "$here/stems/LICENSE-demucs" "$stems/"
   install -m 644 "$model" "$stems/htdemucs_6s.onnx"
