@@ -26,6 +26,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 import captions  # noqa: E402
 import catalog  # noqa: E402
+import gpu as gpu_module  # noqa: E402
 import keys  # noqa: E402
 import library as library_module  # noqa: E402
 from store import SettingsStore  # noqa: E402
@@ -143,6 +144,10 @@ class App(Gtk.Window):
         self.rows = {}             # mod key -> (the box under its switch, its switch)
         self.badges = {}           # page name -> its count's label
         self.loading = False       # widgets are being filled: their handlers write nothing
+        self.nvidia = None         # the NVIDIA GPU's name ("" for none), once Song Stems' settings have asked
+        self.gpu_run = None        # gpu.sh, run from Song Stems' settings: while it runs, and what it said after
+        self.gpu_view = None       # where Song Stems' settings show what it says
+        self.gpu_pending = False   # a showing of it is on its way
         self.set_default_size(920, 660)
         self.set_size_request(860, 600)
         provider = Gtk.CssProvider()
@@ -181,6 +186,7 @@ class App(Gtk.Window):
 
         self.connect("key-press-event", self.on_key)
         self.connect("notify::is-active", lambda *_: self.is_active() and self.refresh_library())
+        self.connect("destroy", lambda *_: self.gpu_run and self.gpu_run.stop())  # (a download doesn't outlive the app)
         self.connect("destroy", Gtk.main_quit)
         GLib.timeout_add_seconds(1, self.tick)
         self.refresh_library()
@@ -798,11 +804,119 @@ class App(Gtk.Window):
         def level(text, key):
             return self.slider(text, 0, 100, 5, lambda: self.store.number(key), lambda v: self.store.set_number(key, v),
                                lambda v: "%d%%" % v, label_width=130)
-        return [hbox(icon, label("rs-stems is installed." if installed else "rs-stems isn't installed."), spacer()),
-                level("Guitar in the song", "SongStemsGuitarLevel"),
-                level("Bass in the song", "SongStemsBassLevel"),
-                self.number_field("Keep songs up to", "SongStemsCacheMB", 50, 20000, 50, "MB"),
-                caption(captions.STEMS if installed else captions.STEMS_NOT_INSTALLED)]
+        out = [hbox(icon, label("rs-stems is installed." if installed else "rs-stems isn't installed."), spacer()),
+               level("Guitar in the song", "SongStemsGuitarLevel"),
+               level("Bass in the song", "SongStemsBassLevel"),
+               self.number_field("Keep songs up to", "SongStemsCacheMB", 50, 20000, 50, "MB"),
+               caption(captions.STEMS if installed else captions.STEMS_NOT_INSTALLED)]
+        return out + (self.stems_gpu() if installed else [])
+
+    # --- Song Stems on the GPU: the helper's gpu.sh, run from here (gpu.py) ---
+    def stems_gpu(self):
+        """Where the helper separates, with Set Up GPU or Remove; while gpu.sh runs, or after it failed, what it said.
+        Nothing for a helper without gpu.sh."""
+        stems = os.path.join(self.store.home, library_module.STEMS)
+        if not gpu_module.can_set_up(stems):
+            return []
+        if self.nvidia is None:
+            self.nvidia = gpu_module.nvidia_gpu() or ""
+        run, now = self.gpu_run, gpu_module.set_up(stems)
+        self.gpu_view = None
+
+        def button(title, args, suggested=False):
+            b = Gtk.Button(label=title)
+            b.set_valign(Gtk.Align.CENTER)
+            if suggested:
+                b.get_style_context().add_class("suggested-action")
+            b.connect("clicked", lambda *_: self.run_gpu_sh(stems, args))
+            return b
+
+        def icon(name, kind):
+            i = Gtk.Image.new_from_icon_name(name, Gtk.IconSize.MENU)
+            i.get_style_context().add_class(kind)
+            return i
+        out = [Gtk.Separator()]
+        if run and run.running:
+            spinner = Gtk.Spinner()
+            spinner.start()
+            stop = Gtk.Button(label="Stop")
+            stop.connect("clicked", lambda *_: run.stop())
+            out.append(hbox(spinner, label("Taking the GPU's setup away…" if "--remove" in run.args
+                                           else "Setting up the GPU…"), spacer(), stop))
+        elif now:
+            out.append(hbox(icon("emblem-ok-symbolic", "good-icon"), label("Separates on the GPU: %s." % now, wrap=True),
+                            spacer(), button("Remove", ["--remove"])))
+        elif self.nvidia:
+            out.append(hbox(label("Separates on the CPU. The %s does a song in seconds, once it is set up." % self.nvidia,
+                                  wrap=True), spacer(), button("Set Up GPU", [], True)))
+        else:
+            return out + [caption(captions.STEMS_NO_GPU)]
+        failed = run and not run.running and run.status != 0 and not run.stopped
+        if failed:
+            more = [button("Download NVIDIA's Copies", ["--download"])] if run.status == gpu_module.NEEDS_DOWNLOAD else []
+            out.append(hbox(icon("dialog-warning-symbolic", "warning-icon"),
+                            label("That didn't work. What it said:", wrap=True), spacer(), *more))
+        if run and (run.running or failed):
+            out.append(self.gpu_output())
+        if not now:
+            out.append(caption(captions.STEMS_GPU))
+        return out
+
+    def gpu_output(self):
+        """What gpu.sh says, as a terminal would show it, kept at its end as it says more."""
+        view = Gtk.TextView(editable=False, cursor_visible=False, monospace=True, wrap_mode=Gtk.WrapMode.WORD_CHAR)
+        view.set_left_margin(6), view.set_right_margin(6), view.set_top_margin(4), view.set_bottom_margin(4)
+        box = Gtk.ScrolledWindow()
+        box.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        box.set_shadow_type(Gtk.ShadowType.IN)
+        box.set_min_content_height(150)
+        box.add(view)
+        self.gpu_view = view
+        self.show_gpu_output()
+        return box
+
+    def show_gpu_output(self):
+        self.gpu_pending = False
+        view, run = self.gpu_view, self.gpu_run
+        if view and run:
+            buf = view.get_buffer()
+            buf.set_text(run.output.text())
+            buf.place_cursor(buf.get_end_iter())
+            view.scroll_to_mark(buf.get_insert(), 0.0, False, 0.0, 1.0)
+        return False
+
+    def run_gpu_sh(self, stems, args):
+        if self.gpu_run and self.gpu_run.running:
+            return
+        try:
+            self.gpu_run = gpu_module.Run(stems, args, self.gpu_said, lambda status: GLib.idle_add(self.gpu_done))
+        except OSError as e:
+            self.set_status("Couldn't run gpu.sh: %s" % e.strerror)
+            return
+        self.rebuild_stems()
+
+    def gpu_said(self):
+        """(On gpu.sh's thread.) It said more: shown in a moment, with whatever else it says by then."""
+        if not self.gpu_pending:
+            self.gpu_pending = True
+            GLib.timeout_add(150, self.show_gpu_output)
+
+    def gpu_done(self):
+        run = self.gpu_run
+        if run.stopped:
+            self.set_status("Stopped: the GPU's setup is as it was")
+        elif run.status == 0:
+            self.set_status("Song Stems separates on the CPU from the next time the game starts its helper"
+                            if "--remove" in run.args else
+                            "Song Stems separates on the GPU from the next time the game starts its helper")
+        else:
+            self.set_status("The GPU isn't set up")
+        self.rebuild_stems()
+        return False
+
+    def rebuild_stems(self):
+        if "SongStems" in self.rows:
+            self.rebuild("SongStems")
 
     def settings_SecondaryMonitor(self):
         def chosen(_, corner):

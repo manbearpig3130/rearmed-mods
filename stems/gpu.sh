@@ -23,6 +23,10 @@
 # The helper takes it up the next time the game starts it: start the game again, or turn Song Stems off and on. At the
 # end the model is loaded on the GPU once; a GPU that won't take it leaves nothing behind.
 #
+# It ends with 0 when it is set up, 3 when the system's CUDA and cuDNN won't do and --download may (the settings app
+# offers it then), 1 for anything else, 2 for a wrong option. The settings app's Set Up GPU runs it too
+# (linux/gui/gpu.py), with RS_STEMS_APP=1: what it says to do next then names the app's buttons, not commands.
+#
 # ONNX Runtime's version here is the helper's own (build.sh): a helper of another version leaves gpu/ unused.
 set -u
 ort=1.32.0
@@ -38,6 +42,13 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+
+# What to do next, as the settings app's buttons or as commands
+if [ -n "${RS_STEMS_APP:-}" ]; then
+  say_again="Set Up GPU again" say_download="Download NVIDIA's Copies" say_remove="Remove"
+else
+  say_again="run this again" say_download="sh $0 --download" say_remove="sh $0 --remove"
+fi
 
 # The helper's folder: this script's, where the app installed it with the helper; else as install.sh puts it
 here=$(cd "$(dirname "$0")" && pwd)
@@ -125,7 +136,7 @@ if [ "$download" = 0 ]; then
     echo "Song Stems on the GPU needs CUDA $best$([ "$best" = 12 ] && echo " (12.8 or later)") and cuDNN 9. The system has:"
     show_set "$best"
     echo
-    echo "Either install them from your distribution, then run this again:"
+    echo "Either install them from your distribution, then $say_again:"
     if grep -qsE '^(ID|ID_LIKE)=.*arch' /etc/os-release; then
       echo "  sudo pacman -S cuda cudnn"
     else
@@ -133,12 +144,12 @@ if [ "$download" = 0 ]; then
       echo "  https://developer.nvidia.com/cuda-downloads and https://developer.nvidia.com/cudnn-downloads"
     fi
     if [ "$best" = 13 ]; then size="1.3 GB to download, 1.9 GB on disk"; else size="1.9 GB to download, 2.7 GB on disk"; fi
-    echo "or have this download NVIDIA's own copies into Song Stems' folder, with nothing installed on the system"
+    echo "or have NVIDIA's own copies downloaded into Song Stems' folder, with nothing installed on the system"
     echo "($size):"
-    echo "  sh $0 --download"
+    echo "  $say_download"
     [ -e /run/ostree-booted ] &&
-      echo "On an image-based system like this one, where packages are layered onto the image, --download is the simpler."
-    exit 1
+      echo "On an image-based system like this one, where packages are layered onto the image, that is the simpler."
+    exit 3
   fi
   echo "The system's CUDA $cuda and cuDNN:"
   show_set "$cuda"
@@ -246,12 +257,14 @@ case $said in
   *"on the GPU"*)
     echo "$said" | sed -n 's/^model loaded/  model loaded/p'
     echo "Done: Song Stems separates on the GPU from the next time the game starts its helper (start the game again," \
-      "or turn Song Stems off and on). sh $0 --remove takes it away." ;;
+      "or turn Song Stems off and on). $say_remove takes it away." ;;
   *)
     rm -rf "$gpu"
     echo "The GPU didn't take the model, so gpu/ is removed again and Song Stems separates on the CPU:" >&2
     echo "$said" >&2
-    [ "$download" = 0 ] &&
-      echo "With NVIDIA's own copies of CUDA and cuDNN instead of the system's: sh $0 --download" >&2
+    if [ "$download" = 0 ]; then
+      echo "With NVIDIA's own copies of CUDA and cuDNN instead of the system's: $say_download" >&2
+      exit 3
+    fi
     exit 1 ;;
 esac

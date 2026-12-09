@@ -155,10 +155,11 @@ song's first play is mostly as it is, and the next ones come from the cache. Unt
 of it the network's working memory; between songs, with the model loaded, about 400 MB. The song without the guitar
 comes out 59 dB from demucs' own (`apply_model` in PyTorch).
 
-With an NVIDIA GPU it can separate there instead, once `gpu.sh` (beside the helper) has set it up. CUDA 13 suits a
-card of compute capability 7.5 or later (RTX 20, GTX 16 and later) with a driver of 580 or later, CUDA 12 a card from
-6.0 (GTX 10) with a driver of 525 or later. `sh gpu.sh` uses the system's CUDA 13 (or 12.8 or later) and cuDNN 9, from
-the distribution (`sudo pacman -S cuda cudnn` on Arch), as the library loader finds them, and downloads only ONNX
+With an NVIDIA GPU it can separate there instead, once `gpu.sh` (beside the helper) has set it up: the settings app's
+**Set Up GPU**, **Download NVIDIA's Copies** and **Remove** in Song Stems' settings run it, or a terminal does. CUDA 13
+suits a card of compute capability 7.5 or later (RTX 20, GTX 16 and later) with a driver of 580 or later, CUDA 12 a card
+from 6.0 (GTX 10) with a driver of 525 or later. `sh gpu.sh` uses the system's CUDA 13 (or 12.8 or later) and cuDNN 9,
+from the distribution (`sudo pacman -S cuda cudnn` on Arch), as the library loader finds them, and downloads only ONNX
 Runtime's GPU package (about 250 MB for CUDA 13, 470 MB for 12); without them it lists what it found, says how to
 install them, and stops. `sh gpu.sh --download` downloads NVIDIA's own copies too, with nothing installed on the system:
 about 1.3 GB (1.9 GB on disk) for CUDA 13, 1.9 GB (2.7 GB) for 12. `--cuda 12` or `13` picks the CUDA, and `--remove`

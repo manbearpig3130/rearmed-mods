@@ -9,16 +9,20 @@ import datetime
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
+import unittest.mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import backups  # noqa: E402
 import captions  # noqa: E402
 import catalog  # noqa: E402
+import gpu  # noqa: E402
 import keys  # noqa: E402
 import library  # noqa: E402
 from ini import IniDocument  # noqa: E402
@@ -512,6 +516,123 @@ class TheBackups(unittest.TestCase):
         self.assertEqual(len(backups.backups(self.tier)), 1)
 
 
+# The helper's gpu.sh as the app sees it: what it says and leaves, and how it ends (stems/gpu.sh)
+FAKE_GPU_SH = r"""case "${1:-}" in
+--download)
+  printf 'Downloading:\n  nvidia.whl\n#####      10.0%%\r##########  100.0%%\n'
+  mkdir -p gpu/nvidia && echo "CUDA 13: ONNX Runtime 1.32.0, with NVIDIA's copies in gpu/nvidia" > gpu/README.txt
+  echo Done; exit 0 ;;
+--remove) rm -rf gpu; echo Removed; exit 0 ;;
+--wait) mkdir gpu.new gpu.old; echo ready; sleep 30; exit 0 ;;
+*) echo "Song Stems on the GPU needs CUDA 13 and cuDNN 9."; echo "  sudo pacman -S cuda cudnn"
+   echo "with the app's words: ${RS_STEMS_APP:-no}, in ${COLUMNS:-80} columns"; exit 3 ;;
+esac
+"""
+
+
+class TheGpu(unittest.TestCase):
+    """Song Stems on an NVIDIA GPU (gpu.py): what the settings show of it, and the helper's gpu.sh run from them."""
+
+    def setUp(self):
+        self.stems = tempfile.mkdtemp(prefix="rsm-gpu-")
+        with open(os.path.join(self.stems, gpu.SCRIPT), "w") as f:
+            f.write(FAKE_GPU_SH)
+
+    def tearDown(self):
+        shutil.rmtree(self.stems, ignore_errors=True)
+
+    def run_it(self, args, stop_at=None):
+        ended = threading.Event()
+        run = gpu.Run(self.stems, args, lambda: None, lambda status: ended.set())
+        if stop_at:
+            until = time.monotonic() + 5
+            while stop_at not in run.output.text() and time.monotonic() < until:
+                time.sleep(0.02)
+            run.stop()
+        self.assertTrue(ended.wait(10))
+        return run
+
+    def test_what_a_terminal_would_show(self):
+        out = gpu.Output()
+        for chunk in (b"Downloading:\n  #   10.0%", b"\r  ##  20.0%\r", b"  ### 100.0%\r", b"\nDone \xe2\x80", b"\xa6\r\n"):
+            out.feed(chunk)
+        self.assertEqual(out.text(), "Downloading:\n  ### 100.0%\nDone …")
+
+    def test_the_nvidia_gpu(self):
+        class Done:
+            def __init__(self, returncode, stdout):
+                self.returncode, self.stdout = returncode, stdout
+
+        def missing(*args, **kwargs):
+            raise FileNotFoundError("nvidia-smi")
+        self.assertEqual(gpu.nvidia_gpu(lambda *a, **k: Done(0, b"NVIDIA GeForce RTX 2080 Ti\n")), "NVIDIA GeForce RTX 2080 Ti")
+        self.assertIsNone(gpu.nvidia_gpu(lambda *a, **k: Done(9, b"NVIDIA-SMI has failed\n")))
+        self.assertIsNone(gpu.nvidia_gpu(lambda *a, **k: Done(0, b"")))
+        self.assertIsNone(gpu.nvidia_gpu(missing))
+
+    def test_what_it_was_set_up_with(self):
+        folder = os.path.join(self.stems, gpu.GPU)
+        self.assertTrue(gpu.can_set_up(self.stems))
+        self.assertIsNone(gpu.set_up(self.stems))
+        os.makedirs(folder)
+        with open(os.path.join(folder, "README.txt"), "w") as f:
+            f.write("CUDA 13: ONNX Runtime 1.32.0, with the system's CUDA and cuDNN\n")
+        self.assertEqual(gpu.set_up(self.stems), "CUDA 13, with the system's CUDA and cuDNN")
+        os.makedirs(os.path.join(folder, "nvidia"))
+        self.assertEqual(gpu.set_up(self.stems), "CUDA 13, with NVIDIA's copies of CUDA and cuDNN")
+        os.remove(os.path.join(folder, "README.txt"))
+        self.assertEqual(gpu.set_up(self.stems), "With NVIDIA's copies of CUDA and cuDNN")
+        os.remove(os.path.join(self.stems, gpu.SCRIPT))
+        self.assertFalse(gpu.can_set_up(self.stems))
+
+    def test_a_system_without_cuda_is_offered_the_download(self):
+        run = self.run_it([])
+        self.assertEqual(run.status, gpu.NEEDS_DOWNLOAD)
+        self.assertIn("sudo pacman -S cuda cudnn", run.output.text())
+        self.assertIn("with the app's words: 1, in 60 columns", run.output.text())
+        run = self.run_it(["--download"])
+        self.assertEqual(run.status, 0)
+        self.assertIn("  nvidia.whl\n##########  100.0%\nDone", run.output.text())
+        self.assertNotIn("10.0%", run.output.text())
+        self.assertEqual(gpu.set_up(self.stems), "CUDA 13, with NVIDIA's copies of CUDA and cuDNN")
+        self.assertEqual(self.run_it(["--remove"]).status, 0)
+        self.assertIsNone(gpu.set_up(self.stems))
+
+    def test_the_helpers_gpu_sh_on_a_system_without_cuda(self):
+        """stems/gpu.sh itself, for an RTX 2080 Ti where the loader has no CUDA: it says what to install, in the app's
+        words or a terminal's, and ends with NEEDS_DOWNLOAD before it downloads anything."""
+        bin_ = os.path.join(self.stems, "bin")
+        os.makedirs(bin_)
+        for name, text in (("nvidia-smi", 'case "$*" in *compute_cap*) echo "NVIDIA GeForce RTX 2080 Ti, 595.71.05, 7.5" ;;'
+                                          ' *) echo "NVIDIA GeForce RTX 2080 Ti" ;; esac'),
+                           ("ldconfig", "exit 0"), ("curl", "exit 1"), ("rs-stems", "exit 1")):
+            with open(os.path.join(self.stems if name == "rs-stems" else bin_, name), "w") as f:
+                f.write("#!/bin/sh\n" + text + "\n")
+            os.chmod(os.path.join(self.stems if name == "rs-stems" else bin_, name), 0o755)
+        shutil.copy(os.path.join(HERE, "..", "..", "stems", gpu.SCRIPT), self.stems)
+        path = {"PATH": bin_ + os.pathsep + os.environ.get("PATH", "")}
+        with unittest.mock.patch.dict(os.environ, path):
+            run = self.run_it([])
+        said = run.output.text()
+        self.assertEqual(run.status, gpu.NEEDS_DOWNLOAD, said)
+        self.assertIn("libcudnn.so.9: not found", said)
+        self.assertIn("then Set Up GPU again:", said)
+        self.assertIn("  Download NVIDIA's Copies", said)
+        self.assertNotIn("--download", said)
+        terminal = subprocess.run(["sh", os.path.join(self.stems, gpu.SCRIPT)], env=dict(os.environ, **path),
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.assertEqual(terminal.returncode, gpu.NEEDS_DOWNLOAD, terminal.stdout)
+        self.assertIn("then run this again:", terminal.stdout)
+        self.assertIn(gpu.SCRIPT + " --download", terminal.stdout)
+        self.assertEqual(sorted(os.listdir(self.stems)), ["bin", "gpu.sh", "rs-stems"])  # nothing downloaded
+
+    def test_stopping_it_stops_what_it_runs_and_tidies_up(self):
+        run = self.run_it(["--wait"], stop_at="ready")  # (its sleep of 30 s goes with it, or this waits for it)
+        self.assertTrue(run.stopped)
+        self.assertNotEqual(run.status, 0)
+        self.assertEqual(sorted(os.listdir(self.stems)), ["gpu", "gpu.sh"])  # gpu.new gone, the old gpu/ back
+
+
 def window_toolkit():
     """GTK, where it is there and there is a display to make a window on."""
     if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
@@ -648,6 +769,59 @@ class TheWindow(Folders):
         self.assertEqual(row.spin.get_value(), 5.0)
         row.spin.set_value(7.5)
         self.assertEqual(st.value(catalog.SETTINGS, "RewindBy"), "7500")
+
+    def click(self, widget, title):
+        found, todo = [], [widget]
+        while todo:
+            w = todo.pop()
+            if isinstance(w, self.Gtk.Button) and w.get_label() == title:
+                found.append(w)
+            if isinstance(w, self.Gtk.Container):
+                todo += w.get_children()
+        self.assertEqual(len(found), 1, title)
+        found[0].clicked()
+        self.pump()
+
+    def wait_for(self, shown, widget):
+        until = time.monotonic() + 10
+        while shown not in self.labels(widget) and time.monotonic() < until:
+            self.pump()
+            time.sleep(0.02)
+        self.assertIn(shown, self.labels(widget))
+
+    def test_song_stems_sets_up_the_gpu(self):
+        w = self.window
+        stems = os.path.join(self.home, "stems")
+        os.makedirs(stems)
+        for name, text in (("rs-stems", "#!/bin/sh\n"), (gpu.SCRIPT, FAKE_GPU_SH)):
+            with open(os.path.join(stems, name), "w") as f:
+                f.write(text)
+        os.chmod(os.path.join(stems, "rs-stems"), 0o755)
+        w.nvidia = "Test GPU"
+        w.page = next(name for name, _, mod_keys, _ in catalog.CATEGORIES if "SongStems" in mod_keys)
+        w.show_page()
+        self.pump()
+        under = w.rows["SongStems"][0]
+        self.assertIn("Separates on the CPU. The Test GPU does a song in seconds, once it is set up.", self.labels(under))
+        self.assertIn(captions.STEMS_GPU, self.labels(under))
+        # without the system's CUDA: what gpu.sh said, and the download offered
+        self.click(under, "Set Up GPU")
+        self.wait_for("That didn't work. What it said:", under)
+        buf = w.gpu_view.get_buffer()
+        self.assertIn("sudo pacman -S cuda cudnn", buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False))
+        self.assertEqual(w.status_label.get_text(), "The GPU isn't set up")
+        self.click(under, "Download NVIDIA's Copies")
+        self.wait_for("Separates on the GPU: CUDA 13, with NVIDIA's copies of CUDA and cuDNN.", under)
+        self.assertIsNone(w.gpu_view)  # (what it said goes once it has worked)
+        self.assertNotIn(captions.STEMS_GPU, self.labels(under))
+        self.click(under, "Remove")
+        self.wait_for(captions.STEMS_GPU, under)
+        self.assertFalse(os.path.exists(os.path.join(stems, "gpu")))
+        # and where there is no NVIDIA GPU, only why it separates on the CPU
+        w.nvidia = ""
+        w.rebuild("SongStems")
+        self.pump()
+        self.assertIn(captions.STEMS_NO_GPU, self.labels(under))
 
 
 if __name__ == "__main__":
