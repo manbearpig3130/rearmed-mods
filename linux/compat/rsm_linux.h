@@ -18,8 +18,8 @@
 #define st_atimespec st_atim
 #define st_ctimespec st_ctim
 
-// posix_spawn's "pass on only the files the actions name", which Linux has not got: the one use is for a helper
-// that is a Mac program (Song Stems), which a Linux system has not got either.
+// posix_spawn's "pass on only the files the actions name", which Linux has not got: its one use, Song Stems' helper,
+// closes the rest with posix_spawn_file_actions_addclosefrom_np on Linux instead.
 #ifndef POSIX_SPAWN_CLOEXEC_DEFAULT
 #define POSIX_SPAWN_CLOEXEC_DEFAULT 0
 #endif

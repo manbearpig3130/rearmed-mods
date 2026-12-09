@@ -35,8 +35,8 @@ $cc "$here/tests/test_places.c" -o "$out/test_places"
 $cc "$here/tests/test_stems.c" -o "$out/test_stems"
 $cc -O2 -I"$here/pitch" "$here/tests/test_splice_shift.c" "$here/pitch/splice_shift.c" -o "$out/test_splice_shift"
 stems_index="$here/tests/test_stems_index.c $here/src/stems_index.c $here/src/song_info.c $here/src/rsmods_files.c $here/src/rsmods_tuning.c $here/src/seven_native_core.c"
-# (Song Stems' index is not run on Linux: its helper is a Mac program; tests/rc_file.c is RS Re-ARMed's file layer
-# as its Mac release has it; and the test counts on the order a Mac's file system lists a folder in)
+# (Song Stems' index is not run on Linux: tests/rc_file.c is RS Re-ARMed's file layer as its Mac release has it, and
+# the test counts on the order a Mac's file system lists a folder in, which of two archives with a song comes first)
 [ $mac = 0 ] || $cc $stems_index "$here/tests/rc_file.c" -lz -o "$out/test_stems_index"
 [ $mac = 0 ] || $cc -DNO_LAYER $stems_index -lz -o "$out/test_stems_index_plain"
 $cc -O1 "$here/tests/test_tuning.c" "$here/src/rsmods_tuning.c" "$here/src/seven_native_core.c" -lz -o "$out/test_tuning"

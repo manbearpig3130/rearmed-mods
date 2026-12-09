@@ -3,8 +3,9 @@
 // 100 is the song as it is), so a song starts at the level the last one ended at. The part follows the tone in play: a
 // bass tone (bass gear, as Extended Range reads it) takes out the bass, any other tone the guitar.
 //
-// The song without the part comes from rs-stems (stems/), a separate process that separates the song with Demucs on the
-// Neural Engine and keeps a cache of a fixed size (SongStemsCacheMB); stems/README.md has the contract between the two.
+// The song without the part comes from rs-stems (stems/), a separate process that separates the song with Demucs (on the
+// Neural Engine on a Mac, the CPU on Linux) and keeps a cache of a fixed size (SongStemsCacheMB); stems/README.md has
+// the contract between the two.
 // When a song is picked (its options, its tuner, or its Play_ event), a thread finds the song's archive and the .wem
 // its bank plays (stems_index.c: as the game finds them, so also an archive a mod serves), writes the .wem for the
 // helper and asks for the song without the part; the helper writes it from the start into a file this maps. Every block
@@ -16,6 +17,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <signal.h>
 #include <spawn.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -116,24 +118,50 @@ static void mkdir_p(const char *path) {
   mkdir(p, 0755);
 }
 
+// The helper's folders, as rs-stems has them (stems/README.md). macOS: RS Re-ARMed's folder in Application Support, and
+// its cache in Caches. Linux: RS Re-ARMed's own folder (RS_NATIVE_HOME, which the game has, else XDG's data folder's
+// rs-rearmed), and XDG's cache folder's rs-rearmed.
 static void folders(void) {
   const char *h = getenv("HOME"), *e = getenv("RS_STEMS_HOME");
+  if (!h) h = "";
   if (e && *e)
     snprintf(g_home, sizeof g_home, "%s", e);
-  else
-    snprintf(g_home, sizeof g_home, "%s/Library/Application Support/RS Re-ARMed/stems", h ? h : "");
+  else {
+#ifdef __APPLE__
+    snprintf(g_home, sizeof g_home, "%s/Library/Application Support/RS Re-ARMed/stems", h);
+#else
+    const char *n = getenv("RS_NATIVE_HOME"), *x = getenv("XDG_DATA_HOME");
+    if (n && *n)
+      snprintf(g_home, sizeof g_home, "%s/stems", n);
+    else if (x && *x == '/')
+      snprintf(g_home, sizeof g_home, "%s/rs-rearmed/stems", x);
+    else
+      snprintf(g_home, sizeof g_home, "%s/.local/share/rs-rearmed/stems", h);
+#endif
+  }
   e = getenv("RS_STEMS_CACHE");
   if (e && *e)
     snprintf(g_cache, sizeof g_cache, "%s", e);
-  else
-    snprintf(g_cache, sizeof g_cache, "%s/Library/Caches/RS Re-ARMed/stems", h ? h : "");
+  else {
+#ifdef __APPLE__
+    snprintf(g_cache, sizeof g_cache, "%s/Library/Caches/RS Re-ARMed/stems", h);
+#else
+    const char *x = getenv("XDG_CACHE_HOME");
+    if (x && *x == '/')
+      snprintf(g_cache, sizeof g_cache, "%s/rs-rearmed/stems", x);
+    else
+      snprintf(g_cache, sizeof g_cache, "%s/.cache/rs-rearmed/stems", h);
+#endif
+  }
   snprintf(g_work, sizeof g_work, "%s/work", g_cache);
   snprintf(g_fifo, sizeof g_fifo, "%s/commands", g_cache);
   mkdir_p(g_work);
 }
 
 // The helper gets the network guard, as the game has it, and nothing else of DYLD_INSERT_LIBRARIES (a test's key
-// injector would take the game's keys), and no RS_KEY_FIFO
+// injector would take the game's keys), and no RS_KEY_FIFO. On Linux the game's guard is in the program, not injected,
+// and the helper has its own (stems_linux.c); nothing of LD_PRELOAD goes to it (a launcher's overlay, a test's
+// injector).
 static char **helper_env(void) {
   int n = 0;
   while (environ[n]) n++;
@@ -141,7 +169,7 @@ static char **helper_env(void) {
   if (!env) return NULL;
   int k = 0;
   for (int i = 0; i < n; i++) {
-    if (!strncmp(environ[i], "RS_KEY_FIFO=", 12)) continue;
+    if (!strncmp(environ[i], "RS_KEY_FIFO=", 12) || !strncmp(environ[i], "LD_PRELOAD=", 11)) continue;
     if (!strncmp(environ[i], "DYLD_INSERT_LIBRARIES=", 22)) {
       const char *v = environ[i] + 22, *g = strstr(v, "libnetguard.dylib");
       if (!g) continue;
@@ -179,7 +207,11 @@ static void start_helper(void) {
   // Nothing of the game's open files goes to the helper: only the three opened above
   posix_spawnattr_t at;
   posix_spawnattr_init(&at);
+#ifdef __APPLE__
   posix_spawnattr_setflags(&at, POSIX_SPAWN_CLOEXEC_DEFAULT);
+#else
+  posix_spawn_file_actions_addclosefrom_np(&fa, 3);  // (glibc 2.34's: Linux has no POSIX_SPAWN_CLOEXEC_DEFAULT)
+#endif
   char *argv[] = {exe, "serve", NULL};
   char **env = helper_env();
   pid_t pid = 0;
@@ -194,11 +226,34 @@ static void start_helper(void) {
   rsm_log("song stems: starting the helper (%s)", e ? strerror(e) : "started");
 }
 
+// A write to the FIFO after the helper has gone is SIGPIPE, which would end the game. macOS turns that off for the file
+// (F_SETNOSIGPIPE, in heartbeat); Linux can't, so the signal is held back from this thread for the write, taken away if
+// the write raised it, and the write fails with EPIPE as it does on the Mac.
+static ssize_t write_fifo(int fd, const char *s, size_t n) {
+#ifdef F_SETNOSIGPIPE
+  return write(fd, s, n);
+#else
+  sigset_t pipe_set, old;
+  sigemptyset(&pipe_set);
+  sigaddset(&pipe_set, SIGPIPE);
+  pthread_sigmask(SIG_BLOCK, &pipe_set, &old);
+  ssize_t w = write(fd, s, n);
+  if (w < 0 && errno == EPIPE) {
+    struct timespec now = {0, 0};
+    while (sigtimedwait(&pipe_set, NULL, &now) < 0 && errno == EINTR) {
+    }
+    errno = EPIPE;
+  }
+  pthread_sigmask(SIG_SETMASK, &old, NULL);
+  return w;
+#endif
+}
+
 // All writes to the FIFO are the tick's. 1 if the whole line went.
 static int send_line(const char *s) {
   if (g_fd < 0) return 0;
   size_t n = strlen(s);
-  ssize_t w = write(g_fd, s, n);
+  ssize_t w = write_fifo(g_fd, s, n);
   if (w == (ssize_t)n) return 1;
   if (w < 0 && errno == EAGAIN) return 0;
   close(g_fd);  // the helper has gone
@@ -216,7 +271,7 @@ static void heartbeat(void) {
       start_helper();
       return;
     }
-#ifdef F_SETNOSIGPIPE  // (macOS's; the helper is a Mac program)
+#ifdef F_SETNOSIGPIPE  // (macOS's; Linux's way is write_fifo's)
     fcntl(g_fd, F_SETNOSIGPIPE, 1);  // a helper that ends doesn't take the game with it
 #endif
     g_starts = 0;
