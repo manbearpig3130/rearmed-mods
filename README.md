@@ -856,6 +856,8 @@ SHA-256 in `STEMS_MODEL_SHA256`. A release build made by hand takes the model fr
   `data/rs7string`.
 - [Demucs](https://github.com/facebookresearch/demucs) by Alexandre Défossez, Meta AI (MIT): Song Stems' separation, its
   model `htdemucs_6s` and the network `stems/convert` rewrites for the Neural Engine.
+- [ONNX Runtime](https://github.com/microsoft/onnxruntime) by Microsoft (MIT): Song Stems' model on Linux. Its release's
+  library goes with the Linux helper, with its licence and third-party notices; none of it is in this repository.
 - [RocksmithAudioBridge](https://github.com/Cheesewizard/RocksmithAudioBridge) by Cheesewizard (MIT): the idea of
   Pitch Shifter is from its Drop Pedal, as is the shift that follows each song's tuning from the guitar's own
   (`PitchShifterAuto`), and its shifter was the benchmark ours was tested against. No code of it is here.

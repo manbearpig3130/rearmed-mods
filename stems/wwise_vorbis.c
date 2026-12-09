@@ -11,11 +11,109 @@
 // decoded as they are rather than rebuilt into standard ones first.
 #include "wwise_vorbis.h"
 
-#include <Accelerate/Accelerate.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+// The inverse MDCT's DCT-IV: with Accelerate's vDSP on macOS; elsewhere (or built with STEMS_PORTABLE_DSP, as
+// stems_dsp.c is) with the FFT below, which gives vDSP's results to within rounding
+#if defined(__APPLE__) && !defined(STEMS_PORTABLE_DSP)
+#include <Accelerate/Accelerate.h>
+typedef vDSP_DFT_Setup dct_setup;
+static dct_setup dct_new(int n) { return vDSP_DCT_CreateSetup(NULL, (vDSP_Length)n, vDSP_DCT_IV); }
+static void dct_run(dct_setup t, const float *in, float *out) { vDSP_DCT_Execute(t, in, out); }
+static void dct_free(dct_setup t) { vDSP_DFT_DestroySetup(t); }
+#else
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
+
+// A DCT-IV of n points (a power of two), unscaled as vDSP's: X[k] = sum x[j] cos(pi / n (j + 1/2) (k + 1/2)). Through a
+// complex FFT of m = n / 2 (radix 2, in place): z[j] = (x[2j] + i x[n - 1 - 2j]) e^(-i pi (j + 1/4) / n), Z = FFT(z),
+// Y[k] = Z[k] e^(-i pi k / n), and then X[2k] = Re Y[k], X[n - 1 - 2k] = -Im Y[k]. Twiddles worked out in double.
+typedef struct {
+  int m;
+  float *pr, *pi, *qr, *qi;  // the twiddles before the FFT and after it, m of each
+  float *wr, *wi;            // the FFT's, e^(-2 pi i j / m), j < m / 2
+  float *zr, *zi;            // its data
+  int *rev;
+} dct4;
+typedef dct4 *dct_setup;
+
+static void dct_free(dct_setup t) {
+  if (!t) return;
+  free(t->pr);
+  free(t->rev);
+  free(t);
+}
+
+static dct_setup dct_new(int n) {
+  int m = n / 2, bits = 0;
+  if (m < 2 || (m & (m - 1))) return NULL;
+  dct4 *t = calloc(1, sizeof *t);
+  if (!t) return NULL;
+  t->m = m;
+  t->pr = malloc((size_t)m * 7 * sizeof(float));
+  t->rev = malloc((size_t)m * sizeof(int));
+  if (!t->pr || !t->rev) {
+    dct_free(t);
+    return NULL;
+  }
+  t->pi = t->pr + m;
+  t->qr = t->pi + m;
+  t->qi = t->qr + m;
+  t->zr = t->qi + m;
+  t->zi = t->zr + m;
+  t->wr = t->zi + m;
+  t->wi = t->wr + m / 2;
+  for (int j = 0; j < m; j++) {
+    t->pr[j] = (float)cos(M_PI * (j + 0.25) / n);
+    t->pi[j] = (float)-sin(M_PI * (j + 0.25) / n);
+    t->qr[j] = (float)cos(M_PI * j / n);
+    t->qi[j] = (float)-sin(M_PI * j / n);
+  }
+  for (int j = 0; j < m / 2; j++) {
+    t->wr[j] = (float)cos(2 * M_PI * j / m);
+    t->wi[j] = (float)-sin(2 * M_PI * j / m);
+  }
+  while ((1 << bits) < m) bits++;
+  for (int i = 0; i < m; i++) {
+    int r = 0;
+    for (int b = 0; b < bits; b++) r |= ((i >> b) & 1) << (bits - 1 - b);
+    t->rev[i] = r;
+  }
+  return t;
+}
+
+static void dct_run(dct_setup t, const float *in, float *out) {
+  int m = t->m, n = 2 * m;
+  float *zr = t->zr, *zi = t->zi;
+  for (int j = 0; j < m; j++) {
+    float a = in[2 * j], b = in[n - 1 - 2 * j];
+    int r = t->rev[j];  // stored bit-reversed, for the FFT below
+    zr[r] = a * t->pr[j] - b * t->pi[j];
+    zi[r] = a * t->pi[j] + b * t->pr[j];
+  }
+  for (int len = 2; len <= m; len <<= 1) {
+    int half = len / 2, step = m / len;
+    for (int i = 0; i < m; i += len)
+      for (int j = 0; j < half; j++) {
+        float wr = t->wr[j * step], wi = t->wi[j * step];
+        float *ar = zr + i + j, *ai = zi + i + j, *br = zr + i + j + half, *bi = zi + i + j + half;
+        float tr = *br * wr - *bi * wi, ti = *br * wi + *bi * wr;
+        *br = *ar - tr;
+        *bi = *ai - ti;
+        *ar += tr;
+        *ai += ti;
+      }
+  }
+  for (int k = 0; k < m; k++) {
+    out[2 * k] = zr[k] * t->qr[k] - zi[k] * t->qi[k];
+    out[n - 1 - 2 * k] = -(zr[k] * t->qi[k] + zi[k] * t->qr[k]);
+  }
+}
+#endif
 
 #define FAST_BITS 10  // codewords up to this long are found with one table lookup
 #define MAX_POSTS 256
@@ -25,6 +123,18 @@
 static uint32_t le16(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8; }
 static uint32_t le32(const uint8_t *p) { return le16(p) | le16(p + 2) << 16; }
 static int ilog(uint32_t v) { return v ? 32 - __builtin_clz(v) : 0; }
+
+// v's bits in the other order: clang's builtin, which gcc doesn't have
+static uint32_t bitrev32(uint32_t v) {
+#if defined(__clang__)
+  return __builtin_bitreverse32(v);
+#else
+  v = (v >> 1 & 0x55555555u) | (v & 0x55555555u) << 1;
+  v = (v >> 2 & 0x33333333u) | (v & 0x33333333u) << 2;
+  v = (v >> 4 & 0x0f0f0f0fu) | (v & 0x0f0f0f0fu) << 4;
+  return __builtin_bswap32(v);
+#endif
+}
 
 #define FAIL(...)                       \
   do {                                  \
@@ -150,7 +260,7 @@ static int build_lookup(codebook *c, char *err, size_t errlen) {
     int l = c->len[i];
     if (l > FAST_BITS) c->nlong++;
     if (!l || l > FAST_BITS) continue;
-    uint32_t base = __builtin_bitreverse32(codes[i]);  // the codeword as the stream has it, first bit lowest
+    uint32_t base = bitrev32(codes[i]);  // the codeword as the stream has it, first bit lowest
     for (uint32_t fill = 0; fill < 1u << (FAST_BITS - l); fill++)
       c->fast[base | fill << l] = (uint32_t)(i + 1) | (uint32_t)l << 24;
   }
@@ -180,7 +290,7 @@ static int decode_entry(const codebook *c, bitreader *b) {
     l = (int)(f >> 24);
   } else {
     // the codeword whose stretch of the code space holds the next 32 bits: the last one that starts at or before them
-    uint32_t w = __builtin_bitreverse32(peek(b, 32));
+    uint32_t w = bitrev32(peek(b, 32));
     int lo = 0, hi = c->nlong;
     while (hi - lo > 1) {
       int mid = (lo + hi) / 2;
@@ -301,7 +411,7 @@ typedef struct {
   // decoding
   float db[256];          // floor 1's dB steps
   float *win[2];          // the rising slope of each block size's window
-  vDSP_DFT_Setup dct[2];  // the inverse MDCT as a DCT-IV, per block size
+  dct_setup dct[2];       // the inverse MDCT as a DCT-IV, per block size
   float *spec[MAX_CH], *block[MAX_CH], *prev[MAX_CH], *tmp;
   int prev_n;             // the previous block's size; 0 before the first
   int *cls;               // residue classifications
@@ -609,7 +719,7 @@ static void residue_read(decoder *d, const residue *r, float **v, int ch, int n,
 // the MDCT's symmetries (no scaling, as libvorbis has it)
 static void imdct(decoder *d, int w, const float *in, float *out) {
   int n = d->bs[w], m = n / 2;
-  vDSP_DCT_Execute(d->dct[w], in, d->tmp);
+  dct_run(d->dct[w], in, d->tmp);
   for (int i = 0; i < n; i++) {
     int j = i + m / 2;
     out[i] = j < m ? d->tmp[j] : j < 2 * m ? -d->tmp[2 * m - 1 - j] : -d->tmp[j - 2 * m];
@@ -756,7 +866,7 @@ static int prepare(decoder *d, char *err, size_t errlen) {
   for (int w = 0; w < 2; w++) {
     int len = d->bs[w] / 2;
     d->win[w] = malloc((size_t)len * sizeof(float));
-    d->dct[w] = vDSP_DCT_CreateSetup(NULL, (vDSP_Length)len, vDSP_DCT_IV);
+    d->dct[w] = dct_new(len);
     if (!d->win[w] || !d->dct[w]) FAIL("no DCT of %d", len);
     for (int i = 0; i < len; i++) {
       double s = sin((i + 0.5) / len * M_PI / 2);
@@ -790,7 +900,7 @@ static void release(decoder *d) {
   free(d->maps);
   for (int w = 0; w < 2; w++) {
     free(d->win[w]);
-    if (d->dct[w]) vDSP_DFT_DestroySetup(d->dct[w]);
+    if (d->dct[w]) dct_free(d->dct[w]);
   }
   for (int c = 0; c < MAX_CH; c++) {
     free(d->spec[c]);

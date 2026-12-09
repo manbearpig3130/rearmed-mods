@@ -1,0 +1,450 @@
+// rs-stems on Linux (stems_platform.h): htdemucs_6s's network in ONNX Runtime on the CPU (the model exported by
+// stems/convert/export_onnx.py, libonnxruntime.so.1 beside the helper), the cache in Opus (libopus.so.0, the system's,
+// looked for when the cache is first written or read: without it songs are separated each time), the helper's threads
+// at the scheduler's idle priority, and no network: a seccomp filter refuses every socket that isn't local, in the
+// place of the Mac's libnetguard.dylib, which the game hands the helper there.
+#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <linux/audit.h>
+#include <linux/filter.h>
+#include <linux/seccomp.h>
+#include <math.h>
+#include <pthread.h>
+#include <sched.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/prctl.h>
+#include <sys/resource.h>
+#include <sys/socket.h>
+#include <sys/syscall.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <onnxruntime_c_api.h>
+
+#include "stems_dsp.h"
+#include "stems_platform.h"
+
+#define FAIL(...)                       \
+  do {                                  \
+    snprintf(err, errlen, __VA_ARGS__); \
+    return -1;                          \
+  } while (0)
+
+const char MODEL_NAME[] = "htdemucs_6s.onnx";
+const char CACHE_EXT[] = ".opus";
+
+// ------------------------------------------------------------------------------------------------
+// The process: no network, and out of the game's way
+// ------------------------------------------------------------------------------------------------
+// socket() for anything but AF_UNIX refused (EACCES), io_uring (which can open sockets) not there, on x86-64; the
+// filter holds for every thread and for anything the helper runs
+static void no_network(void) {
+#if defined(__x86_64__)
+  struct sock_filter f[] = {
+      BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch)),
+      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_X86_64, 1, 0),
+      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EACCES),  // another ABI: nothing of it
+      BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+      BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, 0x40000000, 0, 1),  // x32's numbers
+      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EACCES),
+      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_io_uring_setup, 0, 1),
+      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | ENOSYS),
+      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_socket, 0, 3),
+      BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0])),
+      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AF_UNIX, 1, 0),
+      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EACCES),
+      BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+  };
+  struct sock_fprog prog = {(unsigned short)(sizeof f / sizeof *f), f};
+  if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) || prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog))
+    fprintf(stderr, "rs-stems: the network can't be shut off (%s)\n", strerror(errno));
+#endif
+}
+
+void platform_init(int serving) {
+  // ONNX Runtime has Microsoft's telemetry on by default: a device ID and a queue of events under
+  // ~/.cache/Microsoft/DeveloperTools, sent over HTTPS. Off before anything of it runs (and before any thread, as
+  // setenv must be); the network guard would only stop the sending, not the files.
+  setenv("ORT_DISABLE_TELEMETRY", "1", 1);
+  no_network();
+  // serving, every thread the helper starts from here on (they take it from this one) only gets a CPU that nothing
+  // else wants: the game's threads always go first
+  if (serving) {
+    struct sched_param p = {0};
+    if (sched_setscheduler(0, SCHED_IDLE, &p)) setpriority(PRIO_PROCESS, 0, 19);
+  }
+}
+
+void platform_thread_attr(void *attr) { (void)attr; }
+
+// ------------------------------------------------------------------------------------------------
+// The model in ONNX Runtime
+// ------------------------------------------------------------------------------------------------
+static const OrtApi *g_ort;
+static OrtEnv *g_env;
+static OrtSession *g_session;
+static OrtMemoryInfo *g_mem;
+static pthread_mutex_t g_model_lock = PTHREAD_MUTEX_INITIALIZER;
+
+struct model_out {
+  OrtValue *v[2];  // x_out, xt_out
+};
+
+static double now(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (double)t.tv_sec + t.tv_nsec * 1e-9;
+}
+
+// An OrtStatus as err: -1 (and the status released), or 0 without one
+static int bad(OrtStatus *st, const char *what, char *err, size_t errlen) {
+  if (!st) return 0;
+  snprintf(err, errlen, "%s: %s", what, g_ort->GetErrorMessage(st));
+  g_ort->ReleaseStatus(st);
+  return -1;
+}
+
+// RS_STEMS_THREADS, else a third of the CPUs, 1 to 4: the network gains little from more (it waits on memory as
+// much as on the CPU), and the rest are the game's
+static int threads(void) {
+  const char *e = getenv("RS_STEMS_THREADS");
+  int n = e && *e ? atoi(e) : (int)sysconf(_SC_NPROCESSORS_ONLN) / 3;
+  return n < 1 ? 1 : n > 16 ? 16 : !(e && *e) && n > 4 ? 4 : n;
+}
+
+static int load_locked(const char *home, double *secs, char *err, size_t errlen) {
+  if (g_session) return 0;
+  double t = now();
+  char path[4096];
+  snprintf(path, sizeof path, "%s/%s", home, MODEL_NAME);
+  if (access(path, R_OK)) FAIL("no model at %s (stems/install.sh)", path);
+  if (!g_ort) {
+    const OrtApiBase *base = OrtGetApiBase();
+    g_ort = base ? base->GetApi(ORT_API_VERSION) : NULL;
+    if (!g_ort) FAIL("ONNX Runtime %s hasn't the API this was built for", base ? base->GetVersionString() : "?");
+  }
+  OrtSessionOptions *so = NULL;
+  if (!g_env) {
+    if (bad(g_ort->CreateEnv(ORT_LOGGING_LEVEL_WARNING, "rs-stems", &g_env), "ONNX Runtime", err, errlen)) return -1;
+    OrtStatus *st = g_ort->DisableTelemetryEvents(g_env);  // (ORT_DISABLE_TELEMETRY has done it: platform_init)
+    if (st) g_ort->ReleaseStatus(st);
+  }
+  if (bad(g_ort->CreateSessionOptions(&so), "ONNX Runtime", err, errlen)) return -1;
+  // a pool of its own for each run's memory would keep its peak (4.6 GB) between songs; without, it's 2.3 GB at
+  // the peak and given back after each segment. Threads that sleep when there's nothing to do, not spin.
+  int rc = bad(g_ort->SetIntraOpNumThreads(so, threads()), "threads", err, errlen) ||
+           bad(g_ort->SetInterOpNumThreads(so, 1), "threads", err, errlen) ||
+           bad(g_ort->SetSessionGraphOptimizationLevel(so, ORT_ENABLE_ALL), "options", err, errlen) ||
+           bad(g_ort->DisableCpuMemArena(so), "options", err, errlen) ||
+           bad(g_ort->AddSessionConfigEntry(so, "session.intra_op.allow_spinning", "0"), "options", err, errlen) ||
+           bad(g_ort->CreateSession(g_env, path, so, &g_session), "the model doesn't load", err, errlen) ||
+           bad(g_ort->CreateCpuMemoryInfo(OrtDeviceAllocator, OrtMemTypeDefault, &g_mem), "ONNX Runtime", err, errlen);
+  g_ort->ReleaseSessionOptions(so);
+  if (rc) {
+    if (g_session) g_ort->ReleaseSession(g_session);
+    g_session = NULL;
+    return -1;
+  }
+  *secs = now() - t;
+  return 0;
+}
+
+int model_load(const char *home, double *secs, char *err, size_t errlen) {
+  pthread_mutex_lock(&g_model_lock);
+  int rc = load_locked(home, secs, err, errlen);
+  pthread_mutex_unlock(&g_model_lock);
+  return rc;
+}
+
+// The output's shape, which must be (1, planes, rows, cols)
+static int shaped(OrtValue *v, int64_t planes, int64_t rows, int64_t cols) {
+  OrtTensorTypeAndShapeInfo *info = NULL;
+  int64_t d[4] = {0};
+  size_t n = 0;
+  int ok = !g_ort->GetTensorTypeAndShape(v, &info) && !g_ort->GetDimensionsCount(info, &n) && n == 4 &&
+           !g_ort->GetDimensions(info, d, 4);
+  ONNXTensorElementDataType type = ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED;
+  if (ok) ok = !g_ort->GetTensorElementType(info, &type);
+  if (info) g_ort->ReleaseTensorTypeAndShapeInfo(info);
+  return ok && type == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT && d[0] == 1 && d[1] == planes && d[2] == rows &&
+         d[3] == cols;
+}
+
+int model_predict(float *x, float *xt, model_out **out_, char *err, size_t errlen) {
+  static const int64_t xs[4] = {1, 4, FRAMES, BINS}, ts[4] = {1, 2, FOLD_ROWS, FOLD_W};
+  static const char *const in_names[2] = {"x", "xt"}, *const out_names[2] = {"x_out", "xt_out"};
+  OrtValue *in[2] = {NULL, NULL};
+  model_out *o = calloc(1, sizeof *o);
+  if (!o) FAIL("out of memory");
+  int rc = bad(g_ort->CreateTensorWithDataAsOrtValue(g_mem, x, 4 * (size_t)SPEC_PLANE * sizeof(float), xs, 4,
+                                                     ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &in[0]),
+               "the model's inputs", err, errlen) ||
+           bad(g_ort->CreateTensorWithDataAsOrtValue(g_mem, xt, 2 * (size_t)FOLD * sizeof(float), ts, 4,
+                                                     ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &in[1]),
+               "the model's inputs", err, errlen) ||
+           bad(g_ort->Run(g_session, NULL, in_names, (const OrtValue *const *)in, 2, out_names, 2, o->v), "the model",
+               err, errlen);
+  for (int i = 0; i < 2; i++)
+    if (in[i]) g_ort->ReleaseValue(in[i]);
+  if (!rc && (!shaped(o->v[0], 24, FRAMES, BINS) || !shaped(o->v[1], 12, FOLD_ROWS, FOLD_W))) {
+    snprintf(err, errlen, "the model's outputs aren't the float32 x_out and xt_out this expects");
+    rc = -1;
+  }
+  if (rc) {
+    model_release(o);
+    return -1;
+  }
+  *out_ = o;
+  return 0;
+}
+
+void model_read(model_out *o, int src, float *const gather[2], model_reader fn, void *ctx) {
+  (void)gather;  // the outputs' rows are never padded here
+  float *xf = NULL, *tf = NULL;
+  if (g_ort->GetTensorMutableData(o->v[0], (void **)&xf) || g_ort->GetTensorMutableData(o->v[1], (void **)&tf))
+    return;
+  const float *spec[4], *wave[2];
+  for (int i = 0; i < 4; i++) spec[i] = xf + (size_t)(4 * src + i) * SPEC_PLANE;
+  for (int i = 0; i < 2; i++) wave[i] = tf + (size_t)(2 * src + i) * FOLD;
+  fn(ctx, spec, BINS, wave);
+}
+
+void model_release(model_out *o) {
+  if (!o) return;
+  for (int i = 0; i < 2; i++)
+    if (o->v[i]) g_ort->ReleaseValue(o->v[i]);
+  free(o);
+}
+
+// ------------------------------------------------------------------------------------------------
+// The cache in Opus: 256 kbps (128 kbps mono), at 48 kHz, Opus's own rate (a song at another rate is resampled for it,
+// and back when it's read). The file is the helper's own: "RSOPUS1\0", u32 the song's rate, channels and frames, u32
+// the frames at 48 kHz, u32 the encoder's lookahead (the decoder's first samples, which come before the song's), u32
+// 0; then each 20 ms packet as a u16 length and its bytes.
+// ------------------------------------------------------------------------------------------------
+#define OPUS_RATE 48000
+#define OPUS_FRAME 960  // 20 ms
+#define OPUS_HEADER 32
+#define OPUS_MAX_PACKET 4000
+// opus_defines.h's, which a libopus.so.0 of any version answers to
+#define OPUS_APPLICATION_AUDIO 2049
+#define OPUS_SET_BITRATE_REQUEST 4002
+#define OPUS_GET_LOOKAHEAD_REQUEST 4027
+
+static struct {
+  void *(*encoder_create)(int32_t rate, int channels, int application, int *error);
+  int (*encoder_ctl)(void *st, int request, ...);
+  int32_t (*encode)(void *st, const int16_t *pcm, int frame_size, unsigned char *data, int32_t max_data_bytes);
+  void (*encoder_destroy)(void *st);
+  void *(*decoder_create)(int32_t rate, int channels, int *error);
+  int (*decode)(void *st, const unsigned char *data, int32_t len, int16_t *pcm, int frame_size, int decode_fec);
+  void (*decoder_destroy)(void *st);
+  int tried, ok;
+} g_opus;
+static pthread_mutex_t g_opus_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static int opus_loaded(void) {
+  pthread_mutex_lock(&g_opus_lock);
+  if (!g_opus.tried) {
+    g_opus.tried = 1;
+    void *h = dlopen("libopus.so.0", RTLD_NOW | RTLD_LOCAL);
+    if (h) {
+      *(void **)&g_opus.encoder_create = dlsym(h, "opus_encoder_create");
+      *(void **)&g_opus.encoder_ctl = dlsym(h, "opus_encoder_ctl");
+      *(void **)&g_opus.encode = dlsym(h, "opus_encode");
+      *(void **)&g_opus.encoder_destroy = dlsym(h, "opus_encoder_destroy");
+      *(void **)&g_opus.decoder_create = dlsym(h, "opus_decoder_create");
+      *(void **)&g_opus.decode = dlsym(h, "opus_decode");
+      *(void **)&g_opus.decoder_destroy = dlsym(h, "opus_decoder_destroy");
+      g_opus.ok = g_opus.encoder_create && g_opus.encoder_ctl && g_opus.encode && g_opus.encoder_destroy &&
+                  g_opus.decoder_create && g_opus.decode && g_opus.decoder_destroy;
+    }
+  }
+  pthread_mutex_unlock(&g_opus_lock);
+  return g_opus.ok;
+}
+
+// The song's interleaved 16-bit audio at another rate: n_out frames (rs_length), NULL out of memory
+static int16_t *resampled(const int16_t *pcm, uint32_t frames, uint32_t ch, uint32_t from, uint32_t to, size_t *n_out) {
+  resampler r = {0};
+  if (rs_init(&r, (int)from, (int)to)) return NULL;
+  size_t n = rs_length(&r, frames);
+  float *in = malloc((size_t)frames * sizeof(float)), *out = malloc(n * sizeof(float));
+  int16_t *res = malloc(n * ch * sizeof(int16_t));
+  if (in && out && res)
+    for (uint32_t c = 0; c < ch; c++) {
+      for (size_t i = 0; i < frames; i++) in[i] = pcm[i * ch + c];
+      rs_run(&r, in, frames, out, 0, n);
+      for (size_t i = 0; i < n; i++) {
+        float v = rintf(out[i]);
+        res[i * ch + c] = (int16_t)(v > 32767.f ? 32767.f : v < -32768.f ? -32768.f : v);
+      }
+    }
+  rs_free(&r);
+  free(in);
+  free(out);
+  if (!(in && out)) {
+    free(res);
+    return NULL;
+  }
+  *n_out = n;
+  return res;
+}
+
+int cache_encode(const char *path, const int16_t *pcm, uint32_t frames, uint32_t ch, uint32_t rate, char *err,
+                 size_t errlen) {
+  if (!opus_loaded()) FAIL("no libopus.so.0 to keep it with");
+  size_t n48 = frames;
+  int16_t *own = NULL;
+  const int16_t *src = pcm;
+  if (rate != OPUS_RATE) {
+    if (!(own = resampled(pcm, frames, ch, rate, OPUS_RATE, &n48))) FAIL("out of memory");
+    src = own;
+  }
+  int e = 0;
+  void *enc = g_opus.encoder_create(OPUS_RATE, (int)ch, OPUS_APPLICATION_AUDIO, &e);
+  FILE *f = enc ? fopen(path, "wb") : NULL;
+  int32_t skip = 0;
+  if (!f) {
+    if (enc) g_opus.encoder_destroy(enc);
+    free(own);
+    if (enc) FAIL("can't create %s", path);
+    FAIL("no Opus encoder (%d)", e);
+  }
+  g_opus.encoder_ctl(enc, OPUS_SET_BITRATE_REQUEST, (int32_t)(ch == 1 ? 128000 : 256000));
+  g_opus.encoder_ctl(enc, OPUS_GET_LOOKAHEAD_REQUEST, &skip);
+  uint32_t h[6] = {rate, ch, frames, (uint32_t)n48, (uint32_t)skip, 0};
+  int ok = fwrite("RSOPUS1", 1, 8, f) == 8 && fwrite(h, 4, 6, f) == 6;
+  // the song, then enough silence for the decoder's delay to be passed and the last packet to be whole
+  size_t total = n48 + (size_t)skip;
+  int16_t frame[OPUS_FRAME * 2];
+  unsigned char packet[OPUS_MAX_PACKET];
+  for (size_t at = 0; ok && at < total; at += OPUS_FRAME) {
+    const int16_t *p = src + at * ch;
+    if (at + OPUS_FRAME > n48) {  // past the song's end: what's left of it, then zeros
+      memset(frame, 0, sizeof frame);
+      if (at < n48) memcpy(frame, p, (n48 - at) * ch * sizeof(int16_t));
+      p = frame;
+    }
+    int32_t len = g_opus.encode(enc, p, OPUS_FRAME, packet, sizeof packet);
+    uint16_t l16 = (uint16_t)len;
+    ok = len > 0 && fwrite(&l16, 2, 1, f) == 1 && fwrite(packet, 1, (size_t)len, f) == (size_t)len;
+  }
+  g_opus.encoder_destroy(enc);
+  free(own);
+  if (fclose(f) || !ok) FAIL("Opus encoding of %s failed", path);
+  return 0;
+}
+
+struct cache_reader {
+  void *dec;
+  uint8_t *data;  // the whole file
+  size_t len, at;
+  uint32_t channels, frames, given, skip;
+  int16_t *all;   // at another rate than Opus's: the whole song, decoded and resampled back at the open
+  int16_t buf[5760 * 2];  // a packet's frames (up to 120 ms) not yet given
+  uint32_t have, used;
+};
+
+// The next packet's frames into r->buf (after the decoder's delay): 0 at the end or on an error
+static uint32_t next_packet(cache_reader *r) {
+  while (r->at + 2 <= r->len) {
+    uint16_t l;
+    memcpy(&l, r->data + r->at, 2);
+    if (r->at + 2 + l > r->len) return 0;
+    int n = g_opus.decode(r->dec, r->data + r->at + 2, l, r->buf, 5760, 0);
+    r->at += 2 + (size_t)l;
+    if (n < 0) return 0;
+    uint32_t drop = r->skip < (uint32_t)n ? r->skip : (uint32_t)n;
+    r->skip -= drop;
+    if ((uint32_t)n > drop) {
+      r->used = drop;
+      return r->have = (uint32_t)n;
+    }
+  }
+  return 0;
+}
+
+// Up to frames frames at Opus's rate, from the packets
+static uint32_t read48(cache_reader *r, int16_t *out, uint32_t frames) {
+  uint32_t got = 0;
+  while (got < frames) {
+    if (r->used >= r->have && !next_packet(r)) break;
+    uint32_t n = r->have - r->used < frames - got ? r->have - r->used : frames - got;
+    memcpy(out + (size_t)got * r->channels, r->buf + (size_t)r->used * r->channels, (size_t)n * r->channels * 2);
+    r->used += n;
+    got += n;
+  }
+  return got;
+}
+
+void cache_close(cache_reader *r) {
+  if (!r) return;
+  if (r->dec) g_opus.decoder_destroy(r->dec);
+  free(r->data);
+  free(r->all);
+  free(r);
+}
+
+cache_reader *cache_open(const char *path, uint32_t rate, uint32_t channels, char *err, size_t errlen) {
+  if (!opus_loaded()) {
+    snprintf(err, errlen, "no libopus.so.0 to read %s with", path);
+    return NULL;
+  }
+  cache_reader *r = calloc(1, sizeof *r);
+  FILE *f = r ? fopen(path, "rb") : NULL;
+  if (f && !fseek(f, 0, SEEK_END)) {
+    long n = ftell(f);
+    r->data = n > OPUS_HEADER ? malloc((size_t)n) : NULL;
+    if (r->data && !fseek(f, 0, SEEK_SET) && fread(r->data, 1, (size_t)n, f) == (size_t)n) r->len = (size_t)n;
+  }
+  if (f) fclose(f);
+  uint32_t h[6] = {0};
+  if (r && r->len) memcpy(h, r->data + 8, sizeof h);
+  if (!r || !r->len || memcmp(r->data, "RSOPUS1", 8) || h[0] != rate || h[1] != channels || !h[2]) {
+    snprintf(err, errlen, r && r->len ? "%s doesn't fit the song" : "can't read %s", path);
+    cache_close(r);
+    return NULL;
+  }
+  int e = 0;
+  r->dec = g_opus.decoder_create(OPUS_RATE, (int)channels, &e);
+  r->at = OPUS_HEADER;
+  r->channels = channels;
+  r->frames = h[2];
+  r->skip = h[4];
+  if (r->dec && rate != OPUS_RATE) {  // decoded whole and taken back to the song's rate here
+    int16_t *s48 = malloc((size_t)h[3] * channels * sizeof(int16_t));
+    uint32_t n = s48 ? read48(r, s48, h[3]) : 0;
+    size_t back = 0;
+    r->all = n == h[3] ? resampled(s48, n, channels, OPUS_RATE, rate, &back) : NULL;
+    free(s48);
+    if (r->all && back < r->frames) r->frames = (uint32_t)back;
+    if (!r->all) {
+      snprintf(err, errlen, "can't decode %s", path);
+      cache_close(r);
+      return NULL;
+    }
+  }
+  if (!r->dec) {
+    snprintf(err, errlen, "no Opus decoder (%d)", e);
+    cache_close(r);
+    return NULL;
+  }
+  return r;
+}
+
+uint32_t cache_read(cache_reader *r, int16_t *out, uint32_t frames) {
+  if (frames > r->frames - r->given) frames = r->frames - r->given;
+  uint32_t n = frames;
+  if (r->all)
+    memcpy(out, r->all + (size_t)r->given * r->channels, (size_t)n * r->channels * 2);
+  else
+    n = read48(r, out, frames);
+  r->given += n;
+  return n;
+}

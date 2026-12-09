@@ -10,7 +10,8 @@ Two pieces:
   volume mod: 0% takes the part out, 100% is the song as it is). It reaches the game's decoded audio through RS
   Re-ARMed's hook point `ak_src_submit` (RS Re-ARMed 1.12 and later).
 - **The helper**, `rs-stems`, a separate process. It decodes the song's Wwise Vorbis audio, separates it with Demucs
-  (htdemucs_6s, converted to Core ML) on the Neural Engine, never the GPU, and keeps the result in a cache of a fixed size.
+  (htdemucs_6s) and keeps the result in a cache of a fixed size. On a Mac the model is converted to Core ML and runs on
+  the Neural Engine, never the GPU; on Linux (x86-64) it is exported to ONNX and runs in ONNX Runtime on the CPU.
 
 ## Folders
 
@@ -18,13 +19,17 @@ Two pieces:
 |---|---|
 | `~/Library/Application Support/RS Re-ARMed/stems/` | the helper: `rs-stems` and the compiled model `htdemucs_6s.mlmodelc` (both editions use it) |
 | `~/Library/Caches/RS Re-ARMed/stems/` | the cache: `<file id>.<part>.m4a`, `index.tsv`, `codebooks.bin`, `rs-stems.log`, `rs-stems.lock`, the FIFO `commands`, and `work/` |
+| Linux: `stems/` in RS Re-ARMed's folder (`$RS_NATIVE_HOME`, else `~/.local/share/rs-rearmed`) | the helper: `rs-stems`, ONNX Runtime's `libonnxruntime.so.1` and the model `htdemucs_6s.onnx` |
+| Linux: `~/.cache/rs-rearmed/stems/` (in `$XDG_CACHE_HOME` if set) | the cache, as the Mac's, with `<file id>.<part>.opus` |
 
 `RS_STEMS_HOME` and `RS_STEMS_CACHE` override the two.
 
 ## The mod and the helper
 
 The game starts the helper (`rs-stems serve`) when `SongStems` is on and the helper is installed: with the network
-guard, if the game has it, and none of the game's open files. A helper that doesn't come is started three times, 30 s
+guard, if the game has it, and none of the game's open files. On Linux the game's guard is part of the game's program
+and doesn't go to the helper, which has its own from its start: a seccomp filter under which a socket other than a
+Unix one, and io_uring, fail (`stems_linux.c`). A helper that doesn't come is started three times, 30 s
 apart; one that came and has ended (the helper ends when `SongStems` is turned off) is started again. The mod writes
 commands to the FIFO `commands`, one a line, fields separated by a tab; the helper answers through files.
 
@@ -70,16 +75,20 @@ header, then renamed over the old one, which removes the old one in the same ste
 inode and maps it again, while a mapping of the old one stays readable.
 
 Frame N of the file is frame N of the song as the game's decoder gives it (the hook's position), so the mod mixes a
-block at its position without searching. A song in the cache is decoded from its `.m4a` into the same file, ready at
+block at its position without searching. A song in the cache is decoded from its `.m4a` (Linux: `.opus`) into the same file, ready at
 once (a copy that ends before the song does leaves the ready frames where it ends, and the state failed). A new
 `separate` stops the one under way; the helper keeps one `.pcm` (the mod may still have the last one mapped: the helper
 removes it, and a mapped file stays readable), and removes any left in `work/` when it starts. The `.wem` files are the
 mod's: the helper only reads them.
 
 The cache keeps the song without the part (the backing), not the part: lossy coding hides its noise under what it codes,
-and the backing hides its own. It is AAC at 256 kbps (128 kbps mono), stored once the separation is done. Each
-`separate` counts as a play (`index.tsv`, a line an entry, tab-separated: file ID, part (`guitar` or `bass`), bytes,
-plays, last played in Unix seconds). The budget counts the `.m4a` files, in MB of 1,000,000 bytes. Over the budget, the
+and the backing hides its own. It is AAC at 256 kbps (128 kbps mono), stored once the separation is done. On Linux it is
+Opus at the same rates, with the system's `libopus.so.0` (loaded when it is needed: without it, nothing is cached), in a
+file of the helper's own: `"RSOPUS1\0"`, u32 the song's rate, channels and frames, u32 the frames at 48 kHz, u32 the
+encoder's lookahead (the samples the decoder gives before the song's), u32 0, then each 20 ms packet as a u16 length
+and its bytes. Opus is 48 kHz: a song at another rate is resampled for it and back. Each `separate` counts as a play
+(`index.tsv`, a line an entry, tab-separated: file ID, part (`guitar` or `bass`), bytes, plays, last played in Unix
+seconds). The budget counts the cached files, in MB of 1,000,000 bytes. Over the budget, the
 entry with the lowest score goes first: its plays, halved for every 30 days since it was last played. The song being
 played (the last `separate`'s, both parts) is never removed.
 
@@ -88,6 +97,12 @@ played (the last `separate`'s, both parts) is never removed.
 The helper runs on macOS 15 or later on Apple silicon (the model is converted for macOS 15), and needs only the Xcode
 tools to build: Foundation, Core ML, Accelerate and AudioToolbox.
 
+On Linux (x86-64) it needs a C compiler. `build.sh` fetches ONNX Runtime's release for Linux (a fixed version, checked
+against its SHA-256) into the build folder once, and puts its `libonnxruntime.so.1` beside the helper, which finds it
+there. At run time it needs the C library it was built with or a newer one (ONNX Runtime asks for glibc 2.28; the
+packaged helper is built with the library, in `linux/container-build.sh`'s older system) and, for the cache,
+`libopus.so.0`, which a desktop has.
+
 ```bash
 stems/build.sh            # build/stems/rs-stems
 stems/install.sh          # the helper and the model into RS Re-ARMed/stems, and the model compiled once (20-50 s)
@@ -95,7 +110,8 @@ stems/test.sh             # the tests: decoding, separation, the protocol (each 
 ```
 
 The model isn't in the repository: [`convert/`](convert/README.md) makes it, and `install.sh` takes it from
-`RS_STEMS_MODEL` (default `build/stems/htdemucs_6s.mlpackage`). The app's release build (`gui/build-app.sh`) takes it the
+`RS_STEMS_MODEL` (default `build/stems/htdemucs_6s.mlpackage`; on Linux `build/stems/htdemucs_6s.onnx`, which
+`convert/export_onnx.py` makes). The app's release build (`gui/build-app.sh`) takes it the
 same way and carries the helper, the model compiled and [Demucs' licence](LICENSE-demucs) in
 `Contents/Resources/stems`; the app installs them with the mods on macOS 15 and later and starts `rs-stems warm`. The first load of a model compiles it for the Neural
 Engine; `install.sh` does it, so a song doesn't wait for it.
@@ -121,3 +137,13 @@ and cross-faded as demucs does, the spectrogram and the normalisations of each s
 Accelerate, the network on the Neural Engine (compute units CPU and Neural Engine, which puts all of it there). While the
 Neural Engine runs one segment, the CPU prepares the next and finishes the one before, at utility priority. A song at
 another rate than 44.1 kHz is resampled for the model and back. Frames are ready once no later segment changes them.
+
+On Linux the platform's parts are `stems_linux.c`'s, and the rest is the same code: `stems_dsp.c`'s plain loops and FFT
+in place of Accelerate's (`wwise_vorbis.c`'s DCT too), within rounding of them. The network runs in ONNX Runtime on the
+CPU, fp32, on a third of the CPUs (1 to 4 threads; `RS_STEMS_THREADS` sets it), at the lowest priority there is
+(`SCHED_IDLE`), so the game's threads always go first. ONNX Runtime's own telemetry, on by default (Microsoft's: a
+device ID and a queue of events under `~/.cache/Microsoft`, sent over HTTPS), is turned off before it loads
+(`ORT_DISABLE_TELEMETRY`), and the network guard would stop any sending. A segment takes about 3 s on a 6-core, 35 W desktop CPU of 2020
+(4 threads): a song of 4 minutes in a little over 2 minutes, its first 30 s ready in about 20 s. Until then the song
+plays as it is. The helper takes about 2.3 GB of memory while it separates, and gives most of it back after each
+segment. The song without the guitar comes out 59 dB from demucs' own (`apply_model` in PyTorch).

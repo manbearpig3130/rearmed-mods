@@ -97,17 +97,40 @@ static void mkdir_p(const char *path) {
   mkdir(p, 0755);
 }
 
+// macOS: RS Re-ARMed's folder in Application Support, and its cache in Caches. Linux: RS Re-ARMed's own folder there
+// (RS_NATIVE_HOME, which the game has, else XDG's data folder's rs-rearmed), and XDG's cache folder's rs-rearmed.
 static void folders(void) {
   const char *h = getenv("HOME"), *e = getenv("RS_STEMS_HOME");
+  if (!h) h = "";
   if (e && *e)
     snprintf(g_home, sizeof g_home, "%s", e);
-  else
-    snprintf(g_home, sizeof g_home, "%s/Library/Application Support/RS Re-ARMed/stems", h ? h : "");
+  else {
+#ifdef __APPLE__
+    snprintf(g_home, sizeof g_home, "%s/Library/Application Support/RS Re-ARMed/stems", h);
+#else
+    const char *n = getenv("RS_NATIVE_HOME"), *x = getenv("XDG_DATA_HOME");
+    if (n && *n)
+      snprintf(g_home, sizeof g_home, "%s/stems", n);
+    else if (x && *x == '/')
+      snprintf(g_home, sizeof g_home, "%s/rs-rearmed/stems", x);
+    else
+      snprintf(g_home, sizeof g_home, "%s/.local/share/rs-rearmed/stems", h);
+#endif
+  }
   e = getenv("RS_STEMS_CACHE");
   if (e && *e)
     snprintf(g_cache, sizeof g_cache, "%s", e);
-  else
-    snprintf(g_cache, sizeof g_cache, "%s/Library/Caches/RS Re-ARMed/stems", h ? h : "");
+  else {
+#ifdef __APPLE__
+    snprintf(g_cache, sizeof g_cache, "%s/Library/Caches/RS Re-ARMed/stems", h);
+#else
+    const char *x = getenv("XDG_CACHE_HOME");
+    if (x && *x == '/')
+      snprintf(g_cache, sizeof g_cache, "%s/rs-rearmed/stems", x);
+    else
+      snprintf(g_cache, sizeof g_cache, "%s/.cache/rs-rearmed/stems", h);
+#endif
+  }
   snprintf(g_work, sizeof g_work, "%s/work", g_cache);
 }
 
@@ -1066,6 +1089,12 @@ static void *once_main(void *p) {
   return NULL;
 }
 
+#ifdef __APPLE__
+#define MAXRSS_MB 1048576.0  // ru_maxrss in bytes
+#else
+#define MAXRSS_MB 1024.0  // in kilobytes
+#endif
+
 static int separate_once(const char *wem, const char *id, const char *part, const char *out) {
   job j = {0};
   snprintf(j.wem, sizeof j.wem, "%s", wem);
@@ -1098,7 +1127,7 @@ static int separate_once(const char *wem, const char *id, const char *part, cons
   getrusage(RUSAGE_SELF, &ru);
   printf("%u frames at %u Hz decoded in %.2f s; first 30 s ready in %.2f s, all in %.2f s (%d segments); "
          "peak memory %.0f MB\n",
-         t.frames, t.rate, t.decode_s, t.first_s, t.done_s, t.segments, ru.ru_maxrss / 1048576.0);
+         t.frames, t.rate, t.decode_s, t.first_s, t.done_s, t.segments, ru.ru_maxrss / MAXRSS_MB);
   return 0;
 }
 

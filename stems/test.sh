@@ -5,16 +5,19 @@
 #                       Python Core ML pipeline's songs/<song>.coreml.no_guitar.wav and .no_bass.wav, a custom song in
 #                       probe/song/ and a Learn & Play song in probe/song-lp/ (the SONGS table below)
 #   RS_STEMS_CODEBOOKS  codebooks.bin, made from the Mac game by tools/codebooks_from_mac.py
-#   RS_STEMS_HOME       an installed helper and model (stems/install.sh), for (b) and (c)
+#   RS_STEMS_HOME       an installed helper and model (stems/install.sh), for (b), (c) and (d)
 #   RS_STEMS_TEST_DIR   where the tests write, about 400 MB (default build/stems/test)
 #
 # (a) the decode of each .wem against vgmstream's: the same length, at most 2 LSB apart
 # (b) the song without the guitar and without the bass, three songs, against the Python pipeline: the part taken out
 #     within 40 dB
-# (c) the protocol: serve, a separate, ready frames that only grow, the .m4a and the index, the same song again from
+# (c) the protocol: serve, a separate, ready frames that only grow, the cached file and the index, the same song again from
 #     the cache, a budget that removes the lowest score but not the song being played, the end 10 s after the heartbeat
 # (d) a song at 48 kHz: one of (b)'s, resampled to 48 kHz as if the game had it so (RS_STEMS_TEST_RATE), against the
 #     same reference after resampling back (four resamplings in all: within 30 dB)
+#
+# On Linux the same, with the Linux helper (ONNX Runtime on the CPU, the cache in Opus) and its folders; its waits for a
+# separation are longer, the CPU being slower than the Neural Engine.
 #
 # usage: stems/test.sh [abcd]   (the tests to run, default all)
 set -u -o pipefail
@@ -24,7 +27,18 @@ root=$(cd "$here/.." && pwd)
 build=${RS_BUILD_DIR:-$root/build}/stems
 data=${RS_STEMS_TEST_DATA:-}
 cb=${RS_STEMS_CODEBOOKS:-}
-home=${RS_STEMS_HOME:-$HOME/Library/Application Support/RS Re-ARMed/stems}
+if [ "$(uname -s)" = Linux ]; then
+  if [ -n "${RS_NATIVE_HOME:-}" ]; then home=${RS_STEMS_HOME:-$RS_NATIVE_HOME/stems}
+  else home=${RS_STEMS_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/rs-rearmed/stems}; fi
+  model=htdemucs_6s.onnx ext=opus slow=6
+  cc=${CC:-cc} ccflags="-std=gnu11" libs=-lm
+  inode() { stat -c %i "$1"; }
+else
+  home=${RS_STEMS_HOME:-$HOME/Library/Application Support/RS Re-ARMed/stems}
+  model=htdemucs_6s.mlmodelc ext=m4a slow=1
+  cc=clang ccflags= libs="-framework Accelerate"
+  inode() { stat -f %i "$1"; }
+fi
 out=${RS_STEMS_TEST_DIR:-$build/test}
 export RS_STEMS_HOME="$home"
 
@@ -36,7 +50,7 @@ custom probe/song/audio/mac/123732889.wem probe/song/123732889.wav
 learnplay probe/song-lp/audio/windows/525916663.wem probe/song-lp/525916663.wav"
 
 "$here/build.sh" >/dev/null || exit 1
-clang -O2 -Wall -o "$build/pcmtool" "$here/tools/pcmtool.c" "$here/stems_dsp.c" -framework Accelerate || exit 1
+$cc -O2 -Wall $ccflags -o "$build/pcmtool" "$here/tools/pcmtool.c" "$here/stems_dsp.c" $libs || exit 1
 tool=$build/pcmtool
 fails=0
 skip() { echo "  skipped: $*"; }
@@ -53,7 +67,7 @@ if [ -n "$data" ] && [ -n "$cb" ] && [ -f "$cb" ]; then
   cp "$cb" "$out/cache/codebooks.bin"
 fi
 have_model=0
-[ -d "$home/htdemucs_6s.mlmodelc" ] && have_model=1
+[ -e "$home/$model" ] && have_model=1
 
 echo "(a) decoding, against vgmstream-cli's"
 if [ "${only#*a}" = "$only" ]; then
@@ -134,16 +148,16 @@ else
   echo "  separate youreallygotme without the guitar:"
   send "budget	500"
   send "separate	$cache/work/$ida.wem	$ida	guitar	youreallygotme"
-  "$tool" watch "$pcm_a" 120 | sed 's/^/    /' || fail "the first separate"
+  "$tool" watch "$pcm_a" $((120 * slow)) | sed 's/^/    /' || fail "the first separate"
   cp "$pcm_a" "$out/serve-first.pcm"
-  if wait_index $ida guitar 60 yes && [ -f "$cache/$ida.guitar.m4a" ]; then
+  if wait_index $ida guitar 60 yes && [ -f "$cache/$ida.guitar.$ext" ]; then
     echo "    cached: $(grep "^$ida	guitar	" "$cache/index.tsv" | tr '\t' ' ')"
   else
-    fail "no $ida.guitar.m4a in the index"
+    fail "no $ida.guitar.$ext in the index"
   fi
 
   echo "  the same again, from the cache:"
-  ino=$(stat -f %i "$pcm_a")
+  ino=$(inode "$pcm_a")
   send "separate	$cache/work/$ida.wem	$ida	guitar	youreallygotme"
   "$tool" watch "$pcm_a" 60 "$ino" | sed 's/^/    /' || fail "the cached separate"
   printf '    against the first: '
@@ -152,10 +166,10 @@ else
 
   echo "  youreallygotme without the bass, then the custom song without the guitar:"
   send "separate	$cache/work/$ida.wem	$ida	bass	youreallygotme"
-  "$tool" watch "$cache/work/$ida.bass.pcm" 120 | sed 's/^/    /' || fail "the bass separate"
+  "$tool" watch "$cache/work/$ida.bass.pcm" $((120 * slow)) | sed 's/^/    /' || fail "the bass separate"
   wait_index $ida bass 60 yes || fail "no $ida bass in the index"
   send "separate	$cache/work/$idc.wem	$idc	guitar	custom"
-  "$tool" watch "$cache/work/$idc.guitar.pcm" 120 | sed 's/^/    /' || fail "the custom separate"
+  "$tool" watch "$cache/work/$idc.guitar.pcm" $((120 * slow)) | sed 's/^/    /' || fail "the custom separate"
   wait_index $idc guitar 60 yes || fail "no $idc guitar in the index"
   n=$(ls "$cache/work/"*.pcm 2>/dev/null | wc -l | tr -d ' ')
   [ "$n" = 1 ] && echo "    one .pcm left in work/" || fail "$n .pcm files in work/"
@@ -165,7 +179,7 @@ else
   bc=$(awk -v i=$idc '$1 == i && $2 == "guitar" { print $3 }' "$cache/index.tsv")
   mb=$(((ba + bc + 999999) / 1000000))
   send "budget	$mb"
-  if wait_index $ida bass 10 no && in_index $ida guitar && in_index $idc guitar && [ ! -f "$cache/$ida.bass.m4a" ]; then
+  if wait_index $ida bass 10 no && in_index $ida guitar && in_index $idc guitar && [ ! -f "$cache/$ida.bass.$ext" ]; then
     echo "    $mb MB: removed $ida bass (1 play), kept $ida guitar (2 plays) and $idc guitar"
   else
     fail "budget $mb MB: $(cut -f1,2,4 "$cache/index.tsv" | tr '\t\n' ' ')"

@@ -2,11 +2,12 @@
 
 rs-stems separates songs with [Demucs](https://github.com/facebookresearch/demucs) (Alexandre Défossez, Meta AI), its
 six-source model `htdemucs_6s` (drums, bass, other, vocals, guitar, piano), converted to Core ML so it runs on the
-Neural Engine. This folder makes that model. It is only for development: the helper needs none of it at run time, and
+Neural Engine, and exported to ONNX for Linux, where it runs on the CPU. This folder makes the two. It is only for development: the helper needs none of it at run time, and
 the model itself isn't in the repository.
 
 Demucs, its code and its trained weights, is under the MIT licence, so the converted model can be shipped with the
-helper, with Demucs' copyright notice and licence beside it ([`../LICENSE-demucs`](../LICENSE-demucs)).
+helper, with Demucs' copyright notice and licence beside it ([`../LICENSE-demucs`](../LICENSE-demucs)). So can the
+ONNX export.
 
 ## What the conversion does
 
@@ -37,4 +38,19 @@ python3 -m venv venv && venv/bin/pip install torch demucs coremltools
 venv/bin/python stems/convert/convert.py --check                       # the rewrite against the stock code
 venv/bin/python stems/convert/convert.py build/stems/htdemucs_6s.mlpackage
 stems/install.sh                                                       # compiles and installs it with the helper
+```
+
+## For Linux
+
+`export_onnx.py` exports the network as the stock code has it (`htcore.Core`, fp32: the CPU has no need of the
+rewrite), with the Core ML model's inputs and outputs, the transposes and the fold inside it, so that rs-stems feeds the
+two alike: `x` (1, 4, 336, 2048) and `xt` (1, 2, 64, 5376) in, `x_out` (1, 24, 336, 2048) and `xt_out` (1, 12, 64,
+5376) out. It checks the export in ONNX Runtime against PyTorch: about 73 dB (frequency output) and 75 dB (time output).
+It needs torch, demucs, onnx and onnxruntime; it was made with torch 2.15, demucs 4.1.0, onnx 1.23.2, onnxruntime
+1.32.0 and numpy 2.5. Run it from this folder, which it imports `htcore` from.
+
+```bash
+python3 -m venv venv && venv/bin/pip install torch demucs onnx onnxruntime
+(cd stems/convert && ../../venv/bin/python export_onnx.py ../../build/stems/htdemucs_6s.onnx)
+stems/install.sh                                                       # installs it with the helper
 ```
