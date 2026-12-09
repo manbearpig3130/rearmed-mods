@@ -43,4 +43,8 @@ void cache_close(cache_reader *r);
 // elsewhere, set for the whole process by stems_linux.c's platform_init)
 void platform_init(int serving);
 void platform_thread_attr(void *pthread_attr);
+
+// A separation starting (1) and ending (0). On Linux the helper and the game's real-time threads take cores apart
+// while it runs (stems_linux.c); nothing on macOS. A line for the log, or NULL.
+const char *platform_separating(int on);
 #endif

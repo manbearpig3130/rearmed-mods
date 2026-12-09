@@ -4,6 +4,7 @@
 // at the scheduler's idle priority, and no network: a seccomp filter refuses every socket that isn't local, in the
 // place of the Mac's libnetguard.dylib, which the game hands the helper there.
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <linux/audit.h>
@@ -66,6 +67,8 @@ static void no_network(void) {
 #endif
 }
 
+static pid_t g_game;  // the parent while serving (the game), else 0: platform_separating
+
 void platform_init(int serving) {
   // ONNX Runtime has Microsoft's telemetry on by default: a device ID and a queue of events under
   // ~/.cache/Microsoft/DeveloperTools, sent over HTTPS. Off before anything of it runs (and before any thread, as
@@ -77,10 +80,217 @@ void platform_init(int serving) {
   if (serving) {
     struct sched_param p = {0};
     if (sched_setscheduler(0, SCHED_IDLE, &p)) setpriority(PRIO_PROCESS, 0, 19);
+    g_game = getppid();  // the game, which started the helper (platform_separating)
   }
 }
 
 void platform_thread_attr(void *attr) { (void)attr; }
+
+// ------------------------------------------------------------------------------------------------
+// Apart from the game: cores of its own while a song is separated
+// ------------------------------------------------------------------------------------------------
+// The game's sound is made on real-time threads (PipeWire's data loops, the game's render in the output's callback).
+// The idle priority gives them any CPU the moment they want it, but not the rest of a core: a helper thread on the
+// core's other hyperthread, or on the same core's caches, slowed them so that the whole sound dropped out every 8 s or
+// so, and the game took a third more CPU time for the same work (a 6-core APU, two cache groups, the helper's 4 threads
+// on any CPU). Kept to one cache group, with the game's real-time threads on the other, it dropped out no more and
+// separated as fast. So while it separates, the helper keeps to whole cores of its own: the last cache group where
+// the CPU has two or more (an L3 each), else the upper half of the cores (on a CPU of performance and efficiency cores,
+// the efficiency cores); and keeps the game's real-time threads (its parent's, with SCHED_FIFO or SCHED_RR) on the
+// others, looked at again every 2 s for new ones (an input opened). When the song is done they all have their CPUs
+// back. The sound server's own threads are left alone: their part of each period is a small one. RS_STEMS_APART=0: as
+// before.
+#define MAX_APART 256
+static pthread_mutex_t g_apart_lock = PTHREAD_MUTEX_INITIALIZER;
+static int g_apart;             // separating, with the CPUs split
+static double g_apart_at;       // when the threads were last looked at
+static cpu_set_t g_mine, g_theirs, g_own_before;
+static struct {
+  pid_t tid;
+  cpu_set_t before;
+} g_moved[MAX_APART];
+static int g_nmoved;
+
+static double mono(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (double)t.tv_sec + t.tv_nsec * 1e-9;
+}
+
+// A CPU list from sysfs ("0-2,6-8") into set; 0 when it read one
+static int cpu_list(const char *path, cpu_set_t *set) {
+  CPU_ZERO(set);
+  FILE *f = fopen(path, "r");
+  if (!f) return -1;
+  char s[1024];
+  int ok = fgets(s, sizeof s, f) != NULL;
+  fclose(f);
+  for (char *p = s; ok && *p && *p != '\n';) {
+    char *end;
+    long a = strtol(p, &end, 10), b = a;
+    if (end == p) break;
+    if (*end == '-') b = strtol(end + 1, &end, 10);
+    for (long c = a; c <= b && c < CPU_SETSIZE; c++)
+      if (c >= 0) CPU_SET((int)c, set);
+    p = *end == ',' ? end + 1 : end;
+  }
+  return ok && CPU_COUNT(set) ? 0 : -1;
+}
+
+// set as a CPU list, for the log
+static void cpu_text(const cpu_set_t *set, char *out, size_t n) {
+  size_t at = 0;
+  out[0] = 0;
+  for (int c = 0; c < CPU_SETSIZE && at + 16 < n; c++) {
+    if (!CPU_ISSET(c, set)) continue;
+    int d = c;
+    while (d + 1 < CPU_SETSIZE && CPU_ISSET(d + 1, set)) d++;
+    at += (size_t)snprintf(out + at, n - at, d > c ? "%s%d-%d" : "%s%d", at ? "," : "", c, d);
+    c = d;
+  }
+}
+
+// The CPUs that share cpu's L3 (its cache of level 3), or -1
+static int l3_of(int cpu, cpu_set_t *set) {
+  for (int i = 0; i < 8; i++) {
+    char path[128], level[8] = "";
+    snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/cache/index%d/level", cpu, i);
+    FILE *f = fopen(path, "r");
+    if (!f) return -1;
+    int got = fgets(level, sizeof level, f) != NULL;
+    fclose(f);
+    if (got && atoi(level) == 3) {
+      snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/cache/index%d/shared_cpu_list", cpu, i);
+      return cpu_list(path, set);
+    }
+  }
+  return -1;
+}
+
+// The helper's CPUs and the rest; 0 when the CPU can be split (two cores or more)
+static int split(cpu_set_t *mine, cpu_set_t *theirs) {
+  cpu_set_t online, group, core, seen;
+  if (cpu_list("/sys/devices/system/cpu/online", &online)) return -1;
+  CPU_ZERO(mine);
+  int last = -1, groups = 0, cores = 0;
+  for (int c = 0; c < CPU_SETSIZE; c++)
+    if (CPU_ISSET(c, &online)) last = c;
+  // the cache groups: the last one, if there are two or more
+  CPU_ZERO(&seen);
+  for (int c = 0; c < CPU_SETSIZE; c++) {
+    if (!CPU_ISSET(c, &online) || CPU_ISSET(c, &seen) || l3_of(c, &group)) continue;
+    CPU_OR(&seen, &seen, &group);
+    groups++;
+  }
+  if (groups >= 2 && !l3_of(last, &group)) {
+    CPU_AND(mine, &group, &online);
+  } else {  // one cache group: the upper half of the cores, whole (a core's hyperthreads together)
+    CPU_ZERO(&seen);
+    for (int c = 0; c < CPU_SETSIZE; c++) {
+      char path[128];
+      snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/topology/thread_siblings_list", c);
+      if (!CPU_ISSET(c, &online) || CPU_ISSET(c, &seen) || cpu_list(path, &core)) continue;
+      CPU_OR(&seen, &seen, &core);
+      cores++;
+    }
+    CPU_ZERO(&seen);
+    for (int c = last, taken = 0; c >= 0 && taken < cores / 2; c--) {
+      char path[128];
+      snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/topology/thread_siblings_list", c);
+      if (!CPU_ISSET(c, &online) || CPU_ISSET(c, &seen) || cpu_list(path, &core)) continue;
+      CPU_OR(&seen, &seen, &core);
+      CPU_OR(mine, mine, &core);
+      taken++;
+    }
+    CPU_AND(mine, mine, &online);
+  }
+  CPU_XOR(theirs, &online, mine);
+  CPU_AND(theirs, theirs, &online);
+  return CPU_COUNT(mine) && CPU_COUNT(theirs) ? 0 : -1;
+}
+
+// The game's thread tid: whether it has a real-time policy (SCHED_FIFO or SCHED_RR), from /proc
+static int realtime(pid_t game, pid_t tid) {
+  char path[64], s[1024];
+  snprintf(path, sizeof path, "/proc/%d/task/%d/stat", (int)game, (int)tid);
+  FILE *f = fopen(path, "r");
+  if (!f) return 0;
+  size_t n = fread(s, 1, sizeof s - 1, f);
+  fclose(f);
+  s[n] = 0;
+  char *p = strrchr(s, ')');  // the name may hold anything: the fields after it
+  if (!p) return 0;
+  int field = 2;  // ')' ends field 2; the policy is field 41
+  for (; *p && field < 41; p++)
+    if (*p == ' ') field++;
+  int policy = atoi(p);
+  return policy == SCHED_FIFO || policy == SCHED_RR;
+}
+
+// Every thread of the helper's on its cores, every real-time thread of the game's on the others; how many of the
+// game's are kept there. Under g_apart_lock.
+static int keep_apart(void) {
+  DIR *d = opendir("/proc/self/task");
+  for (struct dirent *e; d && (e = readdir(d));)
+    if (e->d_name[0] != '.') sched_setaffinity((pid_t)atoi(e->d_name), sizeof g_mine, &g_mine);
+  if (d) closedir(d);
+  char path[64];
+  snprintf(path, sizeof path, "/proc/%d/task", (int)g_game);
+  d = g_game ? opendir(path) : NULL;
+  for (struct dirent *e; d && (e = readdir(d));) {
+    pid_t tid = (pid_t)atoi(e->d_name);
+    if (tid <= 0 || !realtime(g_game, tid)) continue;
+    int i = 0;
+    while (i < g_nmoved && g_moved[i].tid != tid) i++;
+    if (i == g_nmoved) {
+      if (g_nmoved == MAX_APART || sched_getaffinity(tid, sizeof g_moved[i].before, &g_moved[i].before)) continue;
+      g_moved[i].tid = tid;
+      g_nmoved++;
+    }
+    sched_setaffinity(tid, sizeof g_theirs, &g_theirs);
+  }
+  if (d) closedir(d);
+  g_apart_at = mono();
+  return g_nmoved;
+}
+
+const char *platform_separating(int on) {
+  static char line[512];
+  const char *e = getenv("RS_STEMS_APART");
+  if (!g_game) return NULL;
+  if (e && *e == '0') return on ? "apart from the game: off (RS_STEMS_APART=0)" : NULL;
+  pthread_mutex_lock(&g_apart_lock);
+  const char *said = NULL;
+  if (on && !g_apart && !split(&g_mine, &g_theirs) && !sched_getaffinity(0, sizeof g_own_before, &g_own_before)) {
+    g_apart = 1;
+    g_nmoved = 0;
+    int n = keep_apart();
+    char mine[200], theirs[200];
+    cpu_text(&g_mine, mine, sizeof mine);
+    cpu_text(&g_theirs, theirs, sizeof theirs);
+    snprintf(line, sizeof line, "apart from the game: the helper on CPUs %s, the game's real-time threads (%d) on %s",
+             mine, n, theirs);
+    said = line;
+  } else if (!on && g_apart) {
+    for (int i = 0; i < g_nmoved; i++) sched_setaffinity(g_moved[i].tid, sizeof g_moved[i].before, &g_moved[i].before);
+    DIR *d = opendir("/proc/self/task");
+    for (struct dirent *de; d && (de = readdir(d));)
+      if (de->d_name[0] != '.') sched_setaffinity((pid_t)atoi(de->d_name), sizeof g_own_before, &g_own_before);
+    if (d) closedir(d);
+    snprintf(line, sizeof line, "the game's real-time threads (%d) have their CPUs back", g_nmoved);
+    said = line;
+    g_apart = 0;
+  }
+  pthread_mutex_unlock(&g_apart_lock);
+  return said;
+}
+
+// Every 2 s of a separation, the threads looked at again (the model's calls)
+static void apart_again(void) {
+  pthread_mutex_lock(&g_apart_lock);
+  if (g_apart && mono() - g_apart_at >= 2.0) keep_apart();
+  pthread_mutex_unlock(&g_apart_lock);
+}
 
 // ------------------------------------------------------------------------------------------------
 // The model in ONNX Runtime
@@ -182,6 +392,7 @@ int model_predict(float *x, float *xt, model_out **out_, char *err, size_t errle
   static const int64_t xs[4] = {1, 4, FRAMES, BINS}, ts[4] = {1, 2, FOLD_ROWS, FOLD_W};
   static const char *const in_names[2] = {"x", "xt"}, *const out_names[2] = {"x_out", "xt_out"};
   OrtValue *in[2] = {NULL, NULL};
+  apart_again();
   model_out *o = calloc(1, sizeof *o);
   if (!o) FAIL("out of memory");
   int rc = bad(g_ort->CreateTensorWithDataAsOrtValue(g_mem, x, 4 * (size_t)SPEC_PLANE * sizeof(float), xs, 4,

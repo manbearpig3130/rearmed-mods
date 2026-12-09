@@ -24,6 +24,11 @@ void platform_init(int serving) { (void)serving; }
 
 void platform_thread_attr(void *attr) { pthread_attr_set_qos_class_np(attr, QOS_CLASS_UTILITY, 0); }
 
+const char *platform_separating(int on) {
+  (void)on;
+  return NULL;
+}
+
 // ------------------------------------------------------------------------------------------------
 // The model
 // ------------------------------------------------------------------------------------------------

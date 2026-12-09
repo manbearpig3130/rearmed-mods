@@ -891,7 +891,10 @@ static void run_job(job *j) {
     pthread_mutex_unlock(&g_ix_lock);
   }
   job_times t = {0};
+  const char *apart = platform_separating(1);
+  if (apart) say("  %s", apart);
   int rc = run_separation(j, &t, err, sizeof err);
+  if ((apart = platform_separating(0))) say("  %s", apart);
   if (rc < 0) {
     say("  failed: %s", err);
   } else if (rc > 0) {

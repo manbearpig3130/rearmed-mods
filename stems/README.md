@@ -141,10 +141,15 @@ another rate than 44.1 kHz is resampled for the model and back. Frames are ready
 On Linux the platform's parts are `stems_linux.c`'s, and the rest is the same code: `stems_dsp.c`'s plain loops and FFT
 in place of Accelerate's (`wwise_vorbis.c`'s DCT too), within rounding of them. The network runs in ONNX Runtime on the
 CPU, fp32, on a third of the CPUs (1 to 4 threads; `RS_STEMS_THREADS` sets it), at the lowest priority there is
-(`SCHED_IDLE`), so the game's threads always go first. ONNX Runtime's own telemetry, on by default (Microsoft's: a
+(`SCHED_IDLE`), so the game's threads always go first. That priority doesn't keep a helper thread off the rest of a
+core whose other hyperthread the game's sound is on, which made the whole sound drop out every few seconds; so while
+it separates, the helper keeps to whole cores of its own (one cache group of two or more, else the upper half of the
+cores) and moves the game's real-time threads to the others, and gives them their CPUs back when it is done
+(`RS_STEMS_APART=0`: no split). ONNX Runtime's own telemetry, on by default (Microsoft's: a
 device ID and a queue of events under `~/.cache/Microsoft`, sent over HTTPS), is turned off before it loads
 (`ORT_DISABLE_TELEMETRY`), and the network guard would stop any sending. A segment takes about 3 s on a 6-core, 35 W
 desktop CPU of 2020 (4 threads): a song of 4 minutes in a little over 2 minutes, its first 30 s ready in about 20 s.
-Until then the song plays as it is. While it separates a song of 6 minutes the helper holds 2.2 to 3 GB of memory, most
+While the game plays, on half of that CPU, it goes about as fast as the song (a song of 6 minutes in 6.5), so there a
+song's first play is mostly as it is, and the next ones come from the cache. Until then the song plays as it is. While it separates a song of 6 minutes the helper holds 2.2 to 3 GB of memory, most
 of it the network's working memory; between songs, with the model loaded, about 400 MB. The song without the guitar
 comes out 59 dB from demucs' own (`apply_model` in PyTorch).
