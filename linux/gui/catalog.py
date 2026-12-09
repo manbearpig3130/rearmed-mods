@@ -661,12 +661,13 @@ def spacing_slider(text):
 MAC_HELPER = "Not on Linux: its helper is a Mac program."
 NOT_ON_LINUX = {
     "ToneHost": MAC_HELPER,
-    "SongStems": MAC_HELPER,
 }
 # A note of the Mac app's that says which RS Re-ARMed an edition needs: Linux's build has it all
 MAC_NOTES = ("Needs RS Re-ARMed 1.12.0 in Learn & Play, 1.13.0 on the Mac", "In Learn & Play it needs the RS Re-ARMed after 1.17.1")
 # Words that name a Mac, in Linux's
 LINUX_HELP = {
+    "SongStems": "Takes the guitar or the bass out of the song you play, at a level of your own: a line of the volume "
+                 "mixer, with its own key. rs-stems separates each song on the CPU.",
     "DiscordRichPresence": "Discord shows that you play RS Re-ARMed, and the song, its artist and the game mode while you "
                            "play one. Needs the Discord app running on this computer.",
     "ScreenShotScores": "Saves each score screen as a picture in Pictures/RS Re-ARMed.",

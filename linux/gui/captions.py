@@ -50,10 +50,16 @@ SUNLIGHT = "The sunlight key goes through these in the game. In a song the venue
 HIGHWAY = "A color left at Game's stays the game's. Numbered and unnumbered lanes go together: set both."
 
 # Every one of the Mac's
+STEMS_NOT_INSTALLED = "Until it is, the songs stay as they are. Installing the mods installs it too, when this app carries it."
 MACS = (CAMERA, NASHVILLE, EXTENDED_RANGE, PROFILE_LOAD, PITCH_AUTO, PITCH, BACKUPS, GUITAR_SPEAK, MORE_SONG_LISTS,
-        SONG_LIST_TITLES, TUNINGS, TONES_NONE, TONES, SEVEN_STRING, INPUT_VOLUME, SUNLIGHT, HIGHWAY)
+        SONG_LIST_TITLES, TUNINGS, TONES_NONE, TONES, SEVEN_STRING, INPUT_VOLUME, SUNLIGHT, HIGHWAY, STEMS_NOT_INSTALLED)
 
 # Linux's own
+# Song Stems installed: the Mac's, but for how soon a song is ready (on the CPU, not a few seconds before it starts)
+STEMS = ("0% takes the part out, 100% is the song as it is. A bass tone takes out the bass, any other tone the guitar. "
+         "The level is also a line of the volume mixer in the game, with its own key, and stays for the next songs. Each "
+         "song is separated once, the first time you play it, and kept: that takes a few minutes, and until a stretch "
+         "of the song is ready it plays as it is. The songs you play most stay when the space runs out.")
 SECONDARY_MONITOR = ("The screen's top left corner, from the top left of the main screen, in the desktop's pixels. When the "
                      "game starts, full screen goes to that screen. A window moves there too on X11; on Wayland the desktop "
                      "places windows itself.")

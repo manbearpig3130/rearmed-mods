@@ -789,6 +789,21 @@ class App(Gtk.Window):
                                  catalog.SETTINGS),
                 caption(captions.SUNLIGHT)]
 
+    def settings_SongStems(self):
+        installed = self.store.stems_installed
+        icon = Gtk.Image.new_from_icon_name("emblem-ok-symbolic" if installed else "dialog-warning-symbolic",
+                                            Gtk.IconSize.MENU)
+        icon.get_style_context().add_class("good-icon" if installed else "warning-icon")
+
+        def level(text, key):
+            return self.slider(text, 0, 100, 5, lambda: self.store.number(key), lambda v: self.store.set_number(key, v),
+                               lambda v: "%d%%" % v, label_width=130)
+        return [hbox(icon, label("rs-stems is installed." if installed else "rs-stems isn't installed."), spacer()),
+                level("Guitar in the song", "SongStemsGuitarLevel"),
+                level("Bass in the song", "SongStemsBassLevel"),
+                self.number_field("Keep songs up to", "SongStemsCacheMB", 50, 20000, 50, "MB"),
+                caption(captions.STEMS if installed else captions.STEMS_NOT_INSTALLED)]
+
     def settings_SecondaryMonitor(self):
         def chosen(_, corner):
             self.store.set(catalog.SETTINGS, "SecondaryMonitorXPosition", str(corner[0]))

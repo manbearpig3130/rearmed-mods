@@ -1,6 +1,10 @@
 """Installs the mods library the app carries (rearmed-mods.so, built by linux/build.sh) into RS Re-ARMed's mods
-folder, <home>/mods, where RS Re-ARMed loads it at startup. The Mac app's ModsLibrary.swift, for one edition and
-without Song Stems' helper, which is a Mac program.
+folder, <home>/mods, where RS Re-ARMed loads it at startup. The Mac app's ModsLibrary.swift, for one edition.
+
+With it goes Song Stems' helper, rs-stems (stems/), when the app carries it (its stems/: the helper, ONNX Runtime's
+library and notices, the model, Demucs' licence): into <home>/stems. Nothing in it is compiled when it is first loaded, as the
+Mac's model is for the Neural Engine, so nothing is warmed. A helper or model other than the app's is an update, as the
+library is.
 """
 import filecmp
 import os
@@ -9,6 +13,7 @@ import shutil
 import subprocess
 
 FILE_NAME = "rearmed-mods.so"
+STEMS = "stems"
 VERSION_MARKER = b"rearmed-mods-version:"
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -23,6 +28,15 @@ def carried():
         if os.path.isfile(path):
             return os.path.abspath(path)
     return None
+
+
+def carried_stems():
+    """Song Stems' helper this app carries (beside it in a packaged copy), or None."""
+    path = os.path.join(HERE, STEMS)
+    return path if os.path.isfile(os.path.join(path, "rs-stems")) else None
+
+
+_CARRIED = object()
 
 
 def version_of(path):
@@ -58,8 +72,9 @@ def game_running():
 
 
 class ModsLibrary:
-    def __init__(self, bundled=None, game_is_running=game_running):
+    def __init__(self, bundled=None, game_is_running=game_running, bundled_stems=_CARRIED):
         self.bundled = bundled if bundled is not None else carried()
+        self.bundled_stems = carried_stems() if bundled_stems is _CARRIED else bundled_stems
         self.game_is_running = game_is_running
         self.state = (NOT_INSTALLED, None)
         self.message = None
@@ -75,6 +90,36 @@ class ModsLibrary:
     def _set_home(self, game_folder):
         self.home = os.path.dirname(os.path.abspath(game_folder))
 
+    def stems_folder(self):
+        return os.path.join(self.home, STEMS)
+
+    def stems_current(self):
+        """Every file of the app's helper is installed as it is."""
+        if not self.bundled_stems:
+            return True
+        try:
+            names = os.listdir(self.bundled_stems)
+        except OSError:
+            return True
+        target = self.stems_folder()
+        return all(os.path.isfile(os.path.join(target, n)) and
+                   filecmp.cmp(os.path.join(self.bundled_stems, n), os.path.join(target, n), shallow=False)
+                   for n in names)
+
+    def _install_stems(self):
+        """The app's helper in place of the installed one, whole: copied beside it, then renamed into its place."""
+        if not self.bundled_stems:
+            return
+        target = self.stems_folder()
+        temp, old = target + ".new", target + ".old"
+        shutil.rmtree(temp, ignore_errors=True)
+        shutil.rmtree(old, ignore_errors=True)
+        shutil.copytree(self.bundled_stems, temp)
+        if os.path.exists(target):
+            os.rename(target, old)
+        os.rename(temp, target)
+        shutil.rmtree(old, ignore_errors=True)
+
     def refresh(self, game_folder):
         self.message = None
         self._set_home(game_folder)
@@ -89,7 +134,7 @@ class ModsLibrary:
         if not os.path.isfile(installed):
             self.state = (NOT_INSTALLED, None)
         elif filecmp.cmp(installed, self.bundled, shallow=False):
-            self.state = (INSTALLED, version)
+            self.state = (INSTALLED, version) if self.stems_current() else (UPDATE_AVAILABLE, version)
         else:
             have = version_of(installed) or "unknown"
             # never offered as an update: it would put the older library over the newer
@@ -109,6 +154,7 @@ class ModsLibrary:
             shutil.copyfile(self.bundled, target + ".new")
             os.chmod(target + ".new", 0o755)
             os.replace(target + ".new", target)
+            self._install_stems()
             result = "Installed. Start RS Re-ARMed to use the mods."
         except OSError as e:
             result = "Install failed: %s" % (e.strerror or e)
@@ -123,6 +169,8 @@ class ModsLibrary:
         try:
             if os.path.exists(self.installed_path()):
                 os.remove(self.installed_path())
+            if os.path.isfile(os.path.join(self.stems_folder(), "rs-stems")):
+                shutil.rmtree(self.stems_folder())
             result = "Removed. RS Re-ARMed starts without the mods."
         except OSError as e:
             result = "Remove failed: %s" % (e.strerror or e)

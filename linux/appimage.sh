@@ -1,6 +1,10 @@
 #!/bin/sh
 # Re-ARMed Mods as an AppImage, as the Mac has it as an app: one file that opens the mods' installer and settings
-# (linux/gui) and carries the library it installs (build/linux/rearmed-mods.so, from linux/build.sh first).
+# (linux/gui) and carries the library it installs (build/linux/rearmed-mods.so, from linux/build.sh first). Song Stems'
+# helper goes in too (linux/gui/stems: rs-stems, ONNX Runtime's library and notices, the model, Demucs' licence), which
+# the app installs with the library. The model isn't in the repository: RS_STEMS_MODEL is its ONNX export
+# (stems/convert/export_onnx.py), default build/stems/htdemucs_6s.onnx; without it the AppImage is built without the
+# helper, with a warning.
 #   linux/appimage.sh           -> build/linux/Re-ARMed_Mods-<version>-x86_64.AppImage
 # Inside, the app and the library are laid out as in this repository (usr/share/rearmed-mods/linux/gui, the icon in
 # gui/icon), so the app finds them as it does here. It uses the system's Python 3 with GTK 3, as RS Re-ARMed's
@@ -44,6 +48,18 @@ done
 install -m 755 "$here/linux/gui/rearmed-mods" "$share/linux/gui/"
 strip --strip-debug -o "$share/linux/gui/rearmed-mods.so" "$lib"
 install -m 644 "$here/gui/icon/AppIcon.svg" "$share/gui/icon/"
+model=${RS_STEMS_MODEL:-$here/build/stems/htdemucs_6s.onnx}
+if [ -f "$model" ]; then
+  "$here/stems/build.sh"
+  stems=$share/linux/gui/stems
+  mkdir -p "$stems"
+  install -m 755 "$here/build/stems/rs-stems" "$stems/"
+  install -m 644 "$here/build/stems/libonnxruntime.so.1" "$here/build/stems/LICENSE-onnxruntime" \
+    "$here/build/stems/ThirdPartyNotices-onnxruntime.txt" "$here/stems/LICENSE-demucs" "$stems/"
+  install -m 644 "$model" "$stems/htdemucs_6s.onnx"
+else
+  echo "warning: no Song Stems model at $model (RS_STEMS_MODEL): the AppImage is built without rs-stems" >&2
+fi
 install -m 644 "$here/LICENSE" "$here/linux/README.md" "$share/"
 cat > "$app/AppRun" <<'END'
 #!/bin/sh

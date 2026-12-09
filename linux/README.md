@@ -84,10 +84,19 @@ places windows itself). Override Input Volume is the Mac's source as it is. The 
 and Seven-String's colours are the Mac's sources as they are too: they go through RS Re-ARMed's render API, which the
 Linux build has on OpenGL (`linux/gl/render_gl.c` there), with the Mac's textures' hashes.
 
+Song Stems is the Mac's source too, with Linux's folders, and its helper `rs-stems` is built for Linux from the same
+sources (`stems/`, with `stems_linux.c` in the place of the Mac's Core ML and AAC): Demucs in ONNX Runtime on the CPU,
+at the lowest priority, with a cache in Opus and a network guard of its own ([`stems/README.md`](../stems/README.md)).
+The AppImage carries it, as the Mac's app does, and installs it with the library into RS Re-ARMed's folder's
+`stems/`; by hand, `stems/build.sh` and `stems/install.sh` do the same, with the model `stems/convert/export_onnx.py`
+makes.
+
 ## Not there yet
 
-- **Song Stems** and **Tone Host**: their helpers (`stems/`, `tonehost/`) are Mac programs. Without them the songs
-  and the tones play as they are.
+- **Tone Host**: its helper (`tonehost/`) is a Mac program. Without it the tones play as they are.
+- **Song Stems' model** in a release: `linux/appimage.sh` puts the helper in the AppImage when it is given the model
+  (`RS_STEMS_MODEL`, default `build/stems/htdemucs_6s.onnx`), which isn't in the repository and has no release of its
+  own yet, as the Mac's `.mlmodelc` has (`stems-model`).
 
 ## Tried
 

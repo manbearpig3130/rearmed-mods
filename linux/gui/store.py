@@ -198,6 +198,11 @@ class SettingsStore:
         """RS Re-ARMed's folder: the game is in its game/."""
         return os.path.dirname(self.game_folder)
 
+    @property
+    def stems_installed(self):
+        """Song Stems' helper is in RS Re-ARMed's folder (the Mac app's stemsInstalled)."""
+        return os.access(os.path.join(self.home, "stems", "rs-stems"), os.X_OK)
+
     def use(self, folder):
         self.game_folder = os.path.abspath(folder)
         self.prefs.set("GameFolder", self.game_folder)

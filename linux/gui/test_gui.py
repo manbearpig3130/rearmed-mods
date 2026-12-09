@@ -397,6 +397,49 @@ class TheLibrary(Folders):
         lib.refresh(self.game)
         self.assertIsNone(lib.message)  # gone once the app looks again
 
+    # With Song Stems' helper in the app: rs-stems, ONNX Runtime, the model and the licence
+    def with_stems(self, helper=b"helper 1"):
+        stems = os.path.join(self.tmp, "carried-stems")
+        shutil.rmtree(stems, ignore_errors=True)
+        os.makedirs(stems)
+        for name, data in (("rs-stems", helper), ("libonnxruntime.so.1", b"ort"), ("htdemucs_6s.onnx", b"weights"),
+                           ("LICENSE-demucs", b"MIT")):
+            with open(os.path.join(stems, name), "wb") as f:
+                f.write(data)
+        os.chmod(os.path.join(stems, "rs-stems"), 0o755)
+        return library.ModsLibrary(self.tagged("0.7.0", "carried.so"), lambda: False, stems)
+
+    def installed_stems(self, name=""):
+        return os.path.join(self.home, "stems", name)
+
+    def test_the_stems_helper_goes_with_the_library(self):
+        lib = self.with_stems()
+        lib.install(self.game)
+        self.assertEqual(lib.state, (library.INSTALLED, "0.7.0"))
+        with open(self.installed_stems("rs-stems"), "rb") as f:
+            self.assertEqual(f.read(), b"helper 1")
+        self.assertTrue(os.access(self.installed_stems("rs-stems"), os.X_OK))
+        for name in ("libonnxruntime.so.1", "htdemucs_6s.onnx", "LICENSE-demucs"):
+            self.assertTrue(os.path.isfile(self.installed_stems(name)), name)
+        self.assertEqual(sorted(os.listdir(self.home)), ["game", "mods", "stems"])  # nothing left beside it
+
+    def test_another_helper_is_an_update(self):
+        self.with_stems(b"helper 1").install(self.game)
+        lib = self.with_stems(b"helper 2")
+        lib.refresh(self.game)
+        self.assertEqual(lib.state, (library.UPDATE_AVAILABLE, "0.7.0"))
+        lib.install(self.game)
+        self.assertEqual(lib.state, (library.INSTALLED, "0.7.0"))
+        with open(self.installed_stems("rs-stems"), "rb") as f:
+            self.assertEqual(f.read(), b"helper 2")
+
+    def test_removing_the_mods_removes_the_helper(self):
+        lib = self.with_stems()
+        lib.install(self.game)
+        lib.uninstall(self.game)
+        self.assertFalse(os.path.exists(self.installed_stems()))
+        self.assertFalse(os.path.exists(self.installed()))
+
     def test_versions(self):
         self.assertTrue(library.is_newer("0.10.0", "0.9.9"))
         self.assertFalse(library.is_newer("0.7.0", "0.7.0"))
