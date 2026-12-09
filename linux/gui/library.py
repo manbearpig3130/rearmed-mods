@@ -14,6 +14,7 @@ import subprocess
 
 FILE_NAME = "rearmed-mods.so"
 STEMS = "stems"
+GPU = "gpu"  # in STEMS: the helper's GPU package, which the app doesn't carry
 VERSION_MARKER = b"rearmed-mods-version:"
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -107,7 +108,9 @@ class ModsLibrary:
                    for n in names)
 
     def _install_stems(self):
-        """The app's helper in place of the installed one, whole: copied beside it, then renamed into its place."""
+        """The app's helper in place of the installed one, whole: copied beside it, then renamed into its place. What
+        the installed one has that the app doesn't carry, its GPU package (gpu/: ONNX Runtime's and NVIDIA's libraries,
+        set up on the computer, stems/README.md), goes on into the new one."""
         if not self.bundled_stems:
             return
         target = self.stems_folder()
@@ -115,6 +118,8 @@ class ModsLibrary:
         shutil.rmtree(temp, ignore_errors=True)
         shutil.rmtree(old, ignore_errors=True)
         shutil.copytree(self.bundled_stems, temp)
+        if os.path.isdir(os.path.join(target, GPU)) and not os.path.exists(os.path.join(temp, GPU)):
+            os.rename(os.path.join(target, GPU), os.path.join(temp, GPU))
         if os.path.exists(target):
             os.rename(target, old)
         os.rename(temp, target)

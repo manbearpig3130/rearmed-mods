@@ -433,6 +433,20 @@ class TheLibrary(Folders):
         with open(self.installed_stems("rs-stems"), "rb") as f:
             self.assertEqual(f.read(), b"helper 2")
 
+    def test_an_update_keeps_the_helpers_gpu_package(self):
+        self.with_stems(b"helper 1").install(self.game)
+        os.makedirs(self.installed_stems("gpu/nvidia"))
+        with open(self.installed_stems("gpu/nvidia/libcudnn.so.9"), "wb") as f:
+            f.write(b"cudnn")
+        lib = self.with_stems(b"helper 2")
+        lib.install(self.game)
+        self.assertEqual(lib.state, (library.INSTALLED, "0.7.0"))
+        with open(self.installed_stems("rs-stems"), "rb") as f:
+            self.assertEqual(f.read(), b"helper 2")
+        with open(self.installed_stems("gpu/nvidia/libcudnn.so.9"), "rb") as f:
+            self.assertEqual(f.read(), b"cudnn")
+        self.assertEqual(sorted(os.listdir(self.home)), ["game", "mods", "stems"])
+
     def test_removing_the_mods_removes_the_helper(self):
         lib = self.with_stems()
         lib.install(self.game)
