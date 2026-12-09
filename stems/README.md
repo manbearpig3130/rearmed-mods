@@ -11,7 +11,8 @@ Two pieces:
   Re-ARMed's hook point `ak_src_submit` (RS Re-ARMed 1.12 and later).
 - **The helper**, `rs-stems`, a separate process. It decodes the song's Wwise Vorbis audio, separates it with Demucs
   (htdemucs_6s) and keeps the result in a cache of a fixed size. On a Mac the model is converted to Core ML and runs on
-  the Neural Engine, never the GPU; on Linux (x86-64) it is exported to ONNX and runs in ONNX Runtime on the CPU.
+  the Neural Engine, never the GPU; on Linux (x86-64) it is exported to ONNX and runs in ONNX Runtime on the CPU, or on
+  an NVIDIA GPU where the helper has ONNX Runtime's GPU package.
 
 ## Folders
 
@@ -19,7 +20,7 @@ Two pieces:
 |---|---|
 | `~/Library/Application Support/RS Re-ARMed/stems/` | the helper: `rs-stems` and the compiled model `htdemucs_6s.mlmodelc` (both editions use it) |
 | `~/Library/Caches/RS Re-ARMed/stems/` | the cache: `<file id>.<part>.m4a`, `index.tsv`, `codebooks.bin`, `rs-stems.log`, `rs-stems.lock`, the FIFO `commands`, and `work/` |
-| Linux: `stems/` in RS Re-ARMed's folder (`$RS_NATIVE_HOME`, else `~/.local/share/rs-rearmed`) | the helper: `rs-stems`, ONNX Runtime's `libonnxruntime.so.1` and the model `htdemucs_6s.onnx` |
+| Linux: `stems/` in RS Re-ARMed's folder (`$RS_NATIVE_HOME`, else `~/.local/share/rs-rearmed`) | the helper: `rs-stems`, ONNX Runtime's `libonnxruntime.so.1` and the model `htdemucs_6s.onnx`; for an NVIDIA GPU, `gpu/` |
 | Linux: `~/.cache/rs-rearmed/stems/` (in `$XDG_CACHE_HOME` if set) | the cache, as the Mac's, with `<file id>.<part>.opus` |
 
 `RS_STEMS_HOME` and `RS_STEMS_CACHE` override the two.
@@ -98,8 +99,8 @@ The helper runs on macOS 15 or later on Apple silicon (the model is converted fo
 tools to build: Foundation, Core ML, Accelerate and AudioToolbox.
 
 On Linux (x86-64) it needs a C compiler. `build.sh` fetches ONNX Runtime's release for Linux (a fixed version, checked
-against its SHA-256) into the build folder once, and puts its `libonnxruntime.so.1` beside the helper, which finds it
-there. At run time it needs the C library it was built with or a newer one (ONNX Runtime asks for glibc 2.28; the
+against its SHA-256) into the build folder once, and puts its `libonnxruntime.so.1` beside the helper, which opens it
+there (it isn't linked to it). At run time it needs the C library it was built with or a newer one (ONNX Runtime asks for glibc 2.28; the
 packaged helper is built with the library, in `linux/container-build.sh`'s older system) and, for the cache,
 `libopus.so.0`, which a desktop has.
 
@@ -153,3 +154,16 @@ While the game plays, on half of that CPU, it goes about as fast as the song (a 
 song's first play is mostly as it is, and the next ones come from the cache. Until then the song plays as it is. While it separates a song of 6 minutes the helper holds 2.2 to 3 GB of memory, most
 of it the network's working memory; between songs, with the model loaded, about 400 MB. The song without the guitar
 comes out 59 dB from demucs' own (`apply_model` in PyTorch).
+
+With an NVIDIA GPU it can separate there instead. ONNX Runtime's GPU package goes in `gpu/` beside the helper (its
+`libonnxruntime.so.1`, `libonnxruntime_providers_shared.so` and `libonnxruntime_providers_cuda.so`, of the helper's own
+version of ONNX Runtime, for CUDA 12 or 13), and NVIDIA's CUDA runtime, cuBLAS, cuRAND, cuDNN 9 and NVRTC in
+`gpu/nvidia/` (NVIDIA's own packages of them, on PyPI): the helper opens those before ONNX Runtime's CUDA provider,
+which then finds them by name, so the system needs nothing of CUDA but the driver (without `gpu/nvidia/`, the system's
+CUDA and cuDNN). It opens ONNX Runtime from `gpu/` when that's there, else its own. As the model loads it runs a segment
+of silence on the GPU, so what the GPU can't do (a library missing or too old, too little of its memory) shows then, in
+the log, and the helper uses the CPU; a GPU that fails in the middle of a song hands the rest to the CPU too. The log
+says where the model runs. On the GPU the helper leaves the CPUs alone (no split), and `RS_STEMS_GPU=0` keeps it on the
+CPU. On an RTX 2080 Ti, with CUDA 13, a song of 6 minutes takes 10 s (its first 30 s in 2.5 s) and 16 s of CPU time,
+2.9 GB of the GPU's memory, which the helper keeps while it runs, and comes out 81 dB from the CPU's. ONNX Runtime
+1.32's CUDA 12 build needs CUDA 12.8 or later: 12.6 lacks functions it calls.

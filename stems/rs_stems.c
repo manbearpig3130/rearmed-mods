@@ -891,6 +891,9 @@ static void run_job(job *j) {
     pthread_mutex_unlock(&g_ix_lock);
   }
   job_times t = {0};
+  // the model first (once), so that the helper knows where it runs before it makes room for itself; a model that
+  // doesn't load says why from run_separation
+  load_model(err, sizeof err);
   const char *apart = platform_separating(1);
   if (apart) say("  %s", apart);
   int rc = run_separation(j, &t, err, sizeof err);
@@ -900,8 +903,8 @@ static void run_job(job *j) {
   } else if (rc > 0) {
     say("  stopped for a newer song");
   } else {
-    say("  %u frames at %u Hz decoded in %.2f s; first 30 s ready in %.2f s, all in %.2f s (%d segments)", t.frames,
-        t.rate, t.decode_s, t.first_s, t.done_s, t.segments);
+    say("  %u frames at %u Hz decoded in %.2f s; first 30 s ready in %.2f s, all in %.2f s (%d segments), on %s",
+        t.frames, t.rate, t.decode_s, t.first_s, t.done_s, t.segments, model_device());
     cache_store(&g_cacheq, j->pcm, j->id, j->part, j->asked_unix);
   }
   atomic_store(&g_finished, j->gen);
@@ -925,7 +928,7 @@ static void load_main(void *p) {
   if (load_model(err, sizeof err))
     say("%s", err);
   else
-    say("model loaded in %.2f s", g_model_load_s);
+    say("model loaded in %.2f s, on %s", g_model_load_s, model_device());
 }
 
 static void clean_work(void) {
@@ -1062,7 +1065,7 @@ static int warm(void) {
     fprintf(stderr, "rs-stems: %s\n", err);
     return 1;
   }
-  printf("model loaded in %.2f s\n", g_model_load_s);
+  printf("model loaded in %.2f s, on %s\n", g_model_load_s, model_device());
   float *x = calloc(4 * (size_t)SPEC_PLANE, sizeof(float)), *xt = calloc(2 * (size_t)FOLD, sizeof(float));
   model_out *o = NULL;
   double t = now();
@@ -1114,7 +1117,7 @@ static int separate_once(const char *wem, const char *id, const char *part, cons
     fprintf(stderr, "rs-stems: %s\n", err);
     return 1;
   }
-  printf("model loaded in %.2f s\n", g_model_load_s);
+  printf("model loaded in %.2f s, on %s\n", g_model_load_s, model_device());
   fflush(stdout);
   // on a thread of the helper's, as the job queue runs it
   once o = {j, {0}, 0};
@@ -1128,9 +1131,11 @@ static int separate_once(const char *wem, const char *id, const char *part, cons
   if (o.rc) return 1;
   struct rusage ru;
   getrusage(RUSAGE_SELF, &ru);
-  printf("%u frames at %u Hz decoded in %.2f s; first 30 s ready in %.2f s, all in %.2f s (%d segments); "
-         "peak memory %.0f MB\n",
-         t.frames, t.rate, t.decode_s, t.first_s, t.done_s, t.segments, ru.ru_maxrss / MAXRSS_MB);
+  printf("%u frames at %u Hz decoded in %.2f s; first 30 s ready in %.2f s, all in %.2f s (%d segments), on %s; "
+         "CPU time %.1f s, peak memory %.0f MB\n",
+         t.frames, t.rate, t.decode_s, t.first_s, t.done_s, t.segments, model_device(),
+         ru.ru_utime.tv_sec + ru.ru_stime.tv_sec + (ru.ru_utime.tv_usec + ru.ru_stime.tv_usec) / 1e6,
+         ru.ru_maxrss / MAXRSS_MB);
   return 0;
 }
 

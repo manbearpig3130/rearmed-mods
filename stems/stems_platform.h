@@ -1,6 +1,7 @@
 // What rs-stems takes from the system it runs on: the model, and the codec of the cache. macOS has them in
 // stems_apple.m (the model on the Neural Engine through Core ML, the cache in AAC through AudioToolbox), Linux in
-// stems_linux.c (the model on the CPU through ONNX Runtime, the cache in Opus). Everything else is rs_stems.c's.
+// stems_linux.c (the model through ONNX Runtime, on the CPU or an NVIDIA GPU, the cache in Opus). Everything else is
+// rs_stems.c's.
 #ifndef STEMS_PLATFORM_H
 #define STEMS_PLATFORM_H
 #include <stddef.h>
@@ -13,6 +14,8 @@ extern const char MODEL_NAME[];
 
 // Loads it once (the first call; later ones return at once). 0 when it's loaded, -1 with err.
 int model_load(const char *home, double *secs, char *err, size_t errlen);
+// Where it runs, for the log, once it's loaded
+const char *model_device(void);
 
 // One segment through the model. 0 with *out, the outputs, kept until model_release; -1 with err.
 typedef struct model_out model_out;

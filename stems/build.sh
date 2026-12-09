@@ -6,8 +6,8 @@
 #
 # Linux (x86-64): needs a C compiler. ONNX Runtime's release for Linux is fetched once into the build folder (a fixed
 # version, checked against its SHA-256; or put its .tgz there first), and its libonnxruntime.so.1 is put beside the
-# helper, which finds it there, with its licence and third-party notices (MIT: they go wherever the library goes).
-# libopus.so.0 is the system's, looked for at run time (stems_linux.c).
+# helper, which opens it there (or the GPU package's, from gpu/ beside it: stems_linux.c), with its licence and
+# third-party notices (MIT: they go wherever the library goes). libopus.so.0 is the system's, looked for at run time.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/.." && pwd)
@@ -38,8 +38,8 @@ if [ "$(uname -s)" = Linux ]; then
   $cc $flags -c "$here/stems_dsp.c" -o "$out/stems_dsp.o"
   $cc $flags -c "$here/rs_stems.c" -o "$out/rs_stems.o"
   $cc $flags -I"$ort/include" -c "$here/stems_linux.c" -o "$out/stems_linux.o"
-  $cc "$out/rs_stems.o" "$out/stems_linux.o" "$out/wwise_vorbis.o" "$out/stems_dsp.o" -L"$ort/lib" -lonnxruntime \
-    -ldl -lpthread -lm -Wl,-rpath,'$ORIGIN' -o "$out/rs-stems"
+  $cc "$out/rs_stems.o" "$out/stems_linux.o" "$out/wwise_vorbis.o" "$out/stems_dsp.o" -ldl -lpthread -lm \
+    -o "$out/rs-stems"
   cp -L "$ort/lib/libonnxruntime.so.1" "$out/libonnxruntime.so.1"
   cp "$ort/LICENSE" "$out/LICENSE-onnxruntime"
   cp "$ort/ThirdPartyNotices.txt" "$out/ThirdPartyNotices-onnxruntime.txt"

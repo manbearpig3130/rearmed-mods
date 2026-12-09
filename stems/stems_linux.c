@@ -1,8 +1,9 @@
-// rs-stems on Linux (stems_platform.h): htdemucs_6s's network in ONNX Runtime on the CPU (the model exported by
-// stems/convert/export_onnx.py, libonnxruntime.so.1 beside the helper), the cache in Opus (libopus.so.0, the system's,
-// looked for when the cache is first written or read: without it songs are separated each time), the helper's threads
-// at the scheduler's idle priority, and no network: a seccomp filter refuses every socket that isn't local, in the
-// place of the Mac's libnetguard.dylib, which the game hands the helper there.
+// rs-stems on Linux (stems_platform.h): htdemucs_6s's network in ONNX Runtime on the CPU, or on an NVIDIA GPU where
+// ONNX Runtime's GPU package is in gpu/ (the model exported by stems/convert/export_onnx.py, libonnxruntime.so.1 beside
+// the helper), the cache in Opus (libopus.so.0, the system's, looked for when the cache is first written or read:
+// without it songs are separated each time), the helper's threads at the scheduler's idle priority, and no network: a
+// seccomp filter refuses every socket that isn't local, in the place of the Mac's libnetguard.dylib, which the game
+// hands the helper there.
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <dlfcn.h>
@@ -68,6 +69,7 @@ static void no_network(void) {
 }
 
 static pid_t g_game;  // the parent while serving (the game), else 0: platform_separating
+static int g_gpu;     // the model's on the GPU, and the CPUs aren't the helper's to share: platform_separating
 
 void platform_init(int serving) {
   // ONNX Runtime has Microsoft's telemetry on by default: a device ID and a queue of events under
@@ -98,8 +100,8 @@ void platform_thread_attr(void *attr) { (void)attr; }
 // the CPU has two or more (an L3 each), else the upper half of the cores (on a CPU of performance and efficiency cores,
 // the efficiency cores); and keeps the game's real-time threads (its parent's, with SCHED_FIFO or SCHED_RR) on the
 // others, looked at again every 2 s for new ones (an input opened). When the song is done they all have their CPUs
-// back. The sound server's own threads are left alone: their part of each period is a small one. RS_STEMS_APART=0: as
-// before.
+// back. The sound server's own threads are left alone: their part of each period is a small one. With the model on the
+// GPU, none of it: the helper's threads have little to do but wait for it. RS_STEMS_APART=0: as before.
 #define MAX_APART 256
 static pthread_mutex_t g_apart_lock = PTHREAD_MUTEX_INITIALIZER;
 static int g_apart;             // separating, with the CPUs split
@@ -257,7 +259,7 @@ static int keep_apart(void) {
 const char *platform_separating(int on) {
   static char line[512];
   const char *e = getenv("RS_STEMS_APART");
-  if (!g_game) return NULL;
+  if (!g_game || (on && g_gpu)) return NULL;
   if (e && *e == '0') return on ? "apart from the game: off (RS_STEMS_APART=0)" : NULL;
   pthread_mutex_lock(&g_apart_lock);
   const char *said = NULL;
@@ -311,10 +313,17 @@ static double now(void) {
   return (double)t.tv_sec + t.tv_nsec * 1e-9;
 }
 
-// An OrtStatus as err: -1 (and the status released), or 0 without one
+// An OrtStatus as err: -1 (and the status released), or 0 without one. Its message without the place in ONNX
+// Runtime's source it may start with ("/onnxruntime_src/...cc:2059 ... [ONNXRuntimeError] : 1 : FAIL : ").
 static int bad(OrtStatus *st, const char *what, char *err, size_t errlen) {
   if (!st) return 0;
-  snprintf(err, errlen, "%s: %s", what, g_ort->GetErrorMessage(st));
+  const char *m = g_ort->GetErrorMessage(st), *p = strstr(m, "[ONNXRuntimeError] : "), *q;
+  if (p) {
+    m = p + strlen("[ONNXRuntimeError] : ");
+    for (int i = 0; i < 2 && (q = strstr(m, " : ")); i++) m = q + 3;
+  }
+  snprintf(err, errlen, "%s: %s", what, m);
+  for (size_t n = strlen(err); n && (err[n - 1] == '\n' || err[n - 1] == ' ');) err[--n] = 0;
   g_ort->ReleaseStatus(st);
   return -1;
 }
@@ -327,23 +336,71 @@ static int threads(void) {
   return n < 1 ? 1 : n > 16 ? 16 : !(e && *e) && n > 4 ? 4 : n;
 }
 
-static int load_locked(const char *home, double *secs, char *err, size_t errlen) {
-  if (g_session) return 0;
-  double t = now();
-  char path[4096];
-  snprintf(path, sizeof path, "%s/%s", home, MODEL_NAME);
-  if (access(path, R_OK)) FAIL("no model at %s (stems/install.sh)", path);
-  if (!g_ort) {
-    const OrtApiBase *base = OrtGetApiBase();
-    g_ort = base ? base->GetApi(ORT_API_VERSION) : NULL;
-    if (!g_ort) FAIL("ONNX Runtime %s hasn't the API this was built for", base ? base->GetVersionString() : "?");
+// The network on an NVIDIA GPU, through CUDA: where ONNX Runtime's GPU package is in gpu/ beside the helper (its
+// libonnxruntime.so.1, libonnxruntime_providers_shared.so and libonnxruntime_providers_cuda.so, the same version as the
+// helper's own, for CUDA 12 or 13), with the CUDA and cuDNN 9 it asks for: NVIDIA's libraries in gpu/nvidia/, else the
+// system's. They're too large to carry. Else, or with RS_STEMS_GPU=0, or when the GPU won't take the model, the CPU.
+// The Mac keeps the model off the GPU, which the game draws with; a GPU of its own (a desktop's card) has room enough
+// beside Rocksmith, and the CPU of a machine that has one is the game's.
+static char g_device[700] = "the CPU";
+static char g_model_path[4096];
+
+const char *model_device(void) { return g_device; }
+
+// NVIDIA's libraries in dir (the CUDA runtime, cuBLAS, cuRAND, cuDNN and NVRTC, as NVIDIA's own packages of them on
+// PyPI have them): opened before ONNX Runtime's CUDA provider, which then finds them by name, as cuDNN finds its own
+// pieces, and not the system's (only those: not NVBLAS, which would stand in for the system's BLAS, nor NVRTC's .alt
+// builds). Each in turn, and again while one that needs another not yet open does: no order to keep. How many are open.
+static int nvidia_open(const char *dir) {
+  char *names[64];
+  int n = 0, open = 0;
+  DIR *d = opendir(dir);
+  for (struct dirent *de; d && (de = readdir(d)) && n < 64;)
+    if ((!strncmp(de->d_name, "libcu", 5) || !strncmp(de->d_name, "libnvrtc", 8)) && strstr(de->d_name, ".so") &&
+        !strstr(de->d_name, ".alt.") && (names[n] = strdup(de->d_name)))
+      n++;
+  if (d) closedir(d);
+  for (int more = 1; more;) {
+    more = 0;
+    for (int i = 0; i < n; i++) {
+      if (!names[i]) continue;
+      char path[4400];
+      snprintf(path, sizeof path, "%s/%s", dir, names[i]);
+      if (dlopen(path, RTLD_NOW | RTLD_GLOBAL)) {
+        free(names[i]);
+        names[i] = NULL;
+        more = 1;
+        open++;
+      }
+    }
   }
+  for (int i = 0; i < n; i++) free(names[i]);
+  return open;
+}
+
+// ONNX Runtime from dir: opened here, not linked, so that a GPU package that won't do leaves the helper's own to run
+static const OrtApi *ort_open(const char *dir, char *why, size_t whylen) {
+  char lib[4200];
+  snprintf(lib, sizeof lib, "%s/libonnxruntime.so.1", dir);
+  void *h = dlopen(lib, RTLD_NOW | RTLD_LOCAL);
+  if (!h) {
+    snprintf(why, whylen, "%s", dlerror());
+    return NULL;
+  }
+  const OrtApiBase *(*base_of)(void) = (const OrtApiBase *(*)(void))dlsym(h, "OrtGetApiBase");
+  const OrtApiBase *base = base_of ? base_of() : NULL;
+  const OrtApi *api = base ? base->GetApi(ORT_API_VERSION) : NULL;
+  if (!api) {
+    snprintf(why, whylen, "%s: ONNX Runtime %s, not the version this was built for", lib,
+             base ? base->GetVersionString() : "?");
+    dlclose(h);
+  }
+  return api;
+}
+
+// The session, on the GPU (gpu) or the CPU. 0, or -1 with err.
+static int create(const char *path, int gpu, char *err, size_t errlen) {
   OrtSessionOptions *so = NULL;
-  if (!g_env) {
-    if (bad(g_ort->CreateEnv(ORT_LOGGING_LEVEL_WARNING, "rs-stems", &g_env), "ONNX Runtime", err, errlen)) return -1;
-    OrtStatus *st = g_ort->DisableTelemetryEvents(g_env);  // (ORT_DISABLE_TELEMETRY has done it: platform_init)
-    if (st) g_ort->ReleaseStatus(st);
-  }
   if (bad(g_ort->CreateSessionOptions(&so), "ONNX Runtime", err, errlen)) return -1;
   // Memory: no pool of its own for each run's memory, which would keep its peak between songs, and no plan of a whole
   // run's memory made in advance ("memory pattern": one block for all of it), which with the song's own buffers took
@@ -354,17 +411,101 @@ static int load_locked(const char *home, double *secs, char *err, size_t errlen)
            bad(g_ort->SetSessionGraphOptimizationLevel(so, ORT_ENABLE_ALL), "options", err, errlen) ||
            bad(g_ort->DisableCpuMemArena(so), "options", err, errlen) ||
            bad(g_ort->DisableMemPattern(so), "options", err, errlen) ||
-           bad(g_ort->AddSessionConfigEntry(so, "session.intra_op.allow_spinning", "0"), "options", err, errlen) ||
-           bad(g_ort->CreateSession(g_env, path, so, &g_session), "the model doesn't load", err, errlen) ||
-           bad(g_ort->CreateCpuMemoryInfo(OrtDeviceAllocator, OrtMemTypeDefault, &g_mem), "ONNX Runtime", err, errlen);
+           bad(g_ort->AddSessionConfigEntry(so, "session.intra_op.allow_spinning", "0"), "options", err, errlen);
+  if (!rc && gpu) {
+    // the GPU's memory as it is asked for, not in doublings; the convolutions' algorithms by cuDNN's heuristics, not
+    // timed one by one on the first segment (which also asks for large workspaces)
+    static const char *const keys[] = {"arena_extend_strategy", "cudnn_conv_algo_search"};
+    static const char *const values[] = {"kSameAsRequested", "HEURISTIC"};
+    OrtCUDAProviderOptionsV2 *cuda = NULL;
+    rc = bad(g_ort->CreateCUDAProviderOptions(&cuda), "CUDA", err, errlen) ||
+         bad(g_ort->UpdateCUDAProviderOptions(cuda, keys, values, 2), "CUDA", err, errlen) ||
+         bad(g_ort->SessionOptionsAppendExecutionProvider_CUDA_V2(so, cuda), "CUDA", err, errlen);
+    if (cuda) g_ort->ReleaseCUDAProviderOptions(cuda);
+  }
+  rc = rc || bad(g_ort->CreateSession(g_env, path, so, &g_session), "the model doesn't load", err, errlen);
   g_ort->ReleaseSessionOptions(so);
-  if (rc) {
+  if (rc && g_session) {
+    g_ort->ReleaseSession(g_session);
+    g_session = NULL;
+  }
+  return rc ? -1 : 0;
+}
+
+// A segment of silence through a new session on the GPU: what the GPU can't do (cuDNN not there or too old, a card that
+// CUDA's code isn't built for, too little of its memory free) shows here, and not in the middle of a song
+static int first_run(char *err, size_t errlen) {
+  float *x = calloc(4 * (size_t)SPEC_PLANE, sizeof(float)), *xt = calloc(2 * (size_t)FOLD, sizeof(float));
+  model_out *o = NULL;
+  int rc = -1;
+  if (!x || !xt)
+    snprintf(err, errlen, "out of memory");
+  else
+    rc = model_predict(x, xt, &o, err, errlen);
+  model_release(o);
+  free(x);
+  free(xt);
+  return rc;
+}
+
+static int load_locked(const char *home, double *secs, char *err, size_t errlen) {
+  if (g_session) return 0;
+  double t = now();
+  char why[512] = "";
+  snprintf(g_model_path, sizeof g_model_path, "%s/%s", home, MODEL_NAME);
+  if (access(g_model_path, R_OK)) FAIL("no model at %s (stems/install.sh)", g_model_path);
+  int gpu = 0, nvidia = 0;
+  if (!g_ort) {
+    const char *e = getenv("RS_STEMS_GPU");
+    char dir[4200], cuda[4300], nv[4300];
+    snprintf(dir, sizeof dir, "%s/gpu", home);
+    snprintf(cuda, sizeof cuda, "%s/libonnxruntime_providers_cuda.so", dir);
+    snprintf(nv, sizeof nv, "%s/nvidia", dir);
+    if (e && *e == '0')
+      snprintf(g_device, sizeof g_device, "the CPU (RS_STEMS_GPU=0)");
+    else if (access(cuda, R_OK))
+      snprintf(g_device, sizeof g_device, "the CPU (no GPU package of ONNX Runtime in %s)", dir);
+    else if ((nvidia = nvidia_open(nv)), (g_ort = ort_open(dir, why, sizeof why)))
+      gpu = 1;
+    else
+      snprintf(g_device, sizeof g_device, "the CPU (not the GPU: %.600s)", why);
+    if (!g_ort && !(g_ort = ort_open(home, err, errlen))) return -1;
+  }
+  if (!g_env) {
+    if (bad(g_ort->CreateEnv(ORT_LOGGING_LEVEL_WARNING, "rs-stems", &g_env), "ONNX Runtime", err, errlen)) return -1;
+    OrtStatus *st = g_ort->DisableTelemetryEvents(g_env);  // (ORT_DISABLE_TELEMETRY has done it: platform_init)
+    if (st) g_ort->ReleaseStatus(st);
+  }
+  if (!g_mem && bad(g_ort->CreateCpuMemoryInfo(OrtDeviceAllocator, OrtMemTypeDefault, &g_mem), "ONNX Runtime", err,
+                    errlen))
+    return -1;
+  // the GPU tried once: after it has failed, the CPU (to_cpu)
+  if (gpu && !create(g_model_path, 1, why, sizeof why) && !first_run(why, sizeof why)) {
+    g_gpu = 1;
+    snprintf(g_device, sizeof g_device, "the GPU, through CUDA (%s)",
+             nvidia ? "NVIDIA's libraries in gpu/nvidia" : "the system's CUDA and cuDNN");
+  } else if (gpu) {
     if (g_session) g_ort->ReleaseSession(g_session);
     g_session = NULL;
-    return -1;
+    snprintf(g_device, sizeof g_device, "the CPU (not the GPU: %.600s)", why);
   }
+  if (!g_session && create(g_model_path, 0, err, errlen)) return -1;
   *secs = now() - t;
   return 0;
+}
+
+// The GPU failed in the middle of a song (its memory taken by something else, the driver gone): the session again on
+// the CPU, for the rest of it and the songs after. 0 when it's there.
+static int to_cpu(const char *why) {
+  char err[512];
+  pthread_mutex_lock(&g_model_lock);
+  g_gpu = 0;
+  snprintf(g_device, sizeof g_device, "the CPU (the GPU failed: %.600s)", why);
+  g_ort->ReleaseSession(g_session);
+  g_session = NULL;
+  int rc = create(g_model_path, 0, err, sizeof err);
+  pthread_mutex_unlock(&g_model_lock);
+  return rc;
 }
 
 int model_load(const char *home, double *secs, char *err, size_t errlen) {
@@ -400,9 +541,17 @@ int model_predict(float *x, float *xt, model_out **out_, char *err, size_t errle
                "the model's inputs", err, errlen) ||
            bad(g_ort->CreateTensorWithDataAsOrtValue(g_mem, xt, 2 * (size_t)FOLD * sizeof(float), ts, 4,
                                                      ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &in[1]),
-               "the model's inputs", err, errlen) ||
-           bad(g_ort->Run(g_session, NULL, in_names, (const OrtValue *const *)in, 2, out_names, 2, o->v), "the model",
-               err, errlen);
+               "the model's inputs", err, errlen);
+  for (int tries = 0; !rc; tries++) {
+    if (!bad(g_ort->Run(g_session, NULL, in_names, (const OrtValue *const *)in, 2, out_names, 2, o->v), "the model",
+             err, errlen))
+      break;
+    for (int i = 0; i < 2; i++) {
+      if (o->v[i]) g_ort->ReleaseValue(o->v[i]);
+      o->v[i] = NULL;
+    }
+    if (tries || !g_gpu || to_cpu(err)) rc = -1;
+  }
   for (int i = 0; i < 2; i++)
     if (in[i]) g_ort->ReleaseValue(in[i]);
   if (!rc && (!shaped(o->v[0], 24, FRAMES, BINS) || !shaped(o->v[1], 12, FOLD_ROWS, FOLD_W))) {
