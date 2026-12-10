@@ -656,6 +656,15 @@ static int vulkan_gpu(char *name, size_t namelen, char *why, size_t whylen) {
   vk_gpu gpus[VK_MOST];
   int n = vulkan_gpus(gpus, why, whylen);
   if (n < 0) return 0;
+  if (!g_game) {  // (not serving: gpu.sh's check, which compares the GPUs Vulkan has with the kernel's, by PCI address,
+                  // "?" for one whose driver doesn't give it)
+    char list[VK_MOST * 14 + 1] = "";
+    for (int i = 0; i < n; i++) {
+      size_t m = strlen(list);
+      snprintf(list + m, sizeof list - m, " %s", *gpus[i].pci ? gpus[i].pci : "?");
+    }
+    fprintf(stderr, "rs-stems: Vulkan's GPUs:%s\n", list);
+  }
   const char *e = getenv("RS_STEMS_GPU"), *test = getenv("RS_STEMS_GAME_PID"), *at = getenv("RS_STEMS_GAME_PCI");
   int shared = e && !strcmp(e, "shared");
   pid_t game = g_game ? g_game : test && *test ? (pid_t)atoi(test) : 0;

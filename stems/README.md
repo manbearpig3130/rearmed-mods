@@ -204,7 +204,9 @@ else the CPU (where the kernel counts it: amdgpu's, i915's and xe's, from Linux 
 helper would with the game on each GPU in turn (`RS_STEMS_GAME_PCI`, the PCI addresses the helper takes for the game's),
 says where it went each time, and keeps `gpu/` where any of them was a GPU. Where none was, but the model loads on a GPU
 without the game, that GPU is built into the processor and the game's: it says so, removes `gpu/` again, and names
-`RS_STEMS_GPU=shared`. Stopped while the model loads, it puts the setup before it back. The settings app offers
+`RS_STEMS_GPU=shared`. A GPU the kernel has but Vulkan doesn't list it names, with what Vulkan needs for it: the GPU's
+Vulkan driver, and for an older card of AMD's (GCN 1 or 2, such as an R9 390) the `amdgpu` kernel driver, as `radeon`
+has no Vulkan. Stopped while the model loads, it puts the setup before it back. The settings app offers
 **Set Up GPU** for Vulkan where the system has a GPU and none of NVIDIA's (`linux/gui/gpu.py` lists them in
 `/sys/class/drm`, as `gpu.sh` does), and shows what `gpu.sh` said after it.
 

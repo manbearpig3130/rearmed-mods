@@ -157,9 +157,14 @@ ldc=$(command -v ldconfig || echo /sbin/ldconfig)
 sys_lib() { "$ldc" -p 2>/dev/null | awk -v l="$1" '$1 == l && /x86-64/ { print $NF; exit }'; }
 
 # warm [PCI...]: the model loaded and a segment run, as the helper does (with the game drawing on the GPU at that
-# PCI address, where one is given): 0 where it was on the GPU, else 1; what it said in $said, where in $where
+# PCI address, where one is given): 0 where it was on the GPU, else 1; what it said in $said, where in $where, and
+# the PCI addresses of the GPUs Vulkan has in $vulkan_has, where it said them
+vulkan_has=""
 warm() {
   said=$(RS_STEMS_HOME="$home" RS_STEMS_GAME_PCI="${1:-}" "$home/rs-stems" warm 2>&1)
+  vk=$(echo "$said" | sed -n "s/^rs-stems: Vulkan's GPUs://p" | tail -1)
+  [ -n "$vk" ] && vulkan_has=$vk
+  said=$(echo "$said" | grep -v "^rs-stems: Vulkan's GPUs:")
   where=$(echo "$said" | sed -n 's/^model loaded in [0-9.]* s, //p')
   case $where in "on the GPU"*) return 0 ;; esac
   return 1
@@ -244,6 +249,15 @@ case $smi in
       if warm "${d%/*}"; then ok=1; fi
       echo "  the game on $(maker "${d#*/}") (${d%/*}): ${where:-$said}"
     done
+    # a GPU the kernel has and Vulkan hasn't (where Vulkan gives every GPU's address): nothing separates there
+    case " $vulkan_has " in *" ? "* | "  ") ;; *)
+      for d in $devs; do
+        case " $vulkan_has " in *" ${d%/*} "*) continue ;; esac
+        echo "  Vulkan doesn't list the $(maker "${d#*/}") GPU (${d%/*}), so Song Stems can't separate there. It" \
+          "needs its Vulkan driver (Mesa's for AMD and Intel: on Arch vulkan-radeon or vulkan-intel), and an older" \
+          "AMD card (GCN 1 or 2, such as an R9 390) the amdgpu kernel driver, which lspci -k names."
+      done ;;
+    esac
     if [ "$ok" = 1 ]; then
       keep
       echo "Done: Song Stems separates as above from the next time the game starts its helper (start the game" \

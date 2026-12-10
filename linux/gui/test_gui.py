@@ -683,15 +683,17 @@ class TheGpu(unittest.TestCase):
 
     def test_the_helpers_gpu_sh_through_vulkan(self):
         """stems/gpu.sh itself, through Vulkan, with stand-ins for the download, the loader and the helper: kept where the
-        model goes to a GPU with the game on one, and not set up where the only GPU is built into the processor."""
+        model goes to a GPU with the game on one, and not set up where the only GPU is built into the processor; a GPU
+        the kernel has and Vulkan hasn't is named."""
         bin_ = os.path.join(self.stems, "bin")
         os.makedirs(bin_)
         wheel = os.path.join(self.stems, "webgpu.whl")
         with zipfile.ZipFile(wheel, "w") as z:
             z.writestr("onnxruntime_ep_webgpu/libonnxruntime_providers_webgpu.so", "plugin")
         # the helper: on the GPU the game doesn't draw with (it takes the one RS_STEMS_SPARE names), else, with no game,
-        # on the GPU; with the game on the only one, on the CPU
-        helper = ('case "$RS_STEMS_GAME_PCI" in\n'
+        # on the GPU; with the game on the only one, on the CPU. It says the GPUs Vulkan has (RS_STEMS_VK's).
+        helper = ('[ -n "$RS_STEMS_VK" ] && echo "rs-stems: Vulkan\'s GPUs: $RS_STEMS_VK" >&2\n'
+                  'case "$RS_STEMS_GAME_PCI" in\n'
                   '  "") echo "model loaded in 1.0 s, on the GPU: Test GPU" ;;\n'
                   '  "$RS_STEMS_SPARE") echo "model loaded in 1.0 s, on the CPU (it is the game\'s)" ;;\n'
                   '  *) [ -n "$RS_STEMS_SPARE" ] && echo "model loaded in 1.0 s, on the GPU: $RS_STEMS_SPARE" ||'
@@ -708,13 +710,28 @@ class TheGpu(unittest.TestCase):
         path = bin_ + os.pathsep + os.environ.get("PATH", "")
         # an AMD card and Intel's built in: with the game on either, the helper has the other
         two = self.drm(("card0", "0000:03:00.0", "0x1002"), ("card1", "0000:00:02.0", "0x8086"))
-        with unittest.mock.patch.dict(os.environ, {"PATH": path, "RS_STEMS_DRM": two, "RS_STEMS_SPARE": "0000:00:02.0"}):
+        with unittest.mock.patch.dict(os.environ, {"PATH": path, "RS_STEMS_DRM": two, "RS_STEMS_SPARE": "0000:00:02.0",
+                                                   "RS_STEMS_VK": "0000:00:02.0 0000:03:00.0"}):
             run = self.run_it(["--vulkan"])
         said = run.output.text()
         self.assertEqual(run.status, 0, said)
         self.assertIn("  the game on AMD (0000:03:00.0): on the GPU: 0000:00:02.0", said)
         self.assertIn("Done: Song Stems separates as above", said)
+        self.assertNotIn("Vulkan doesn't list", said)  # (each one listed)
         self.assertEqual(gpu.set_up(self.stems), gpu.VULKAN)
+        # an AMD card without its Vulkan driver beside an NVIDIA card: set up on the NVIDIA card, and the AMD card named
+        shutil.rmtree(os.path.join(self.stems, "gpu"))
+        shutil.rmtree(os.path.join(self.stems, "drm"))
+        mixed = self.drm(("card0", "0000:03:00.0", "0x1002"), ("card1", "0000:04:00.0", "0x10de"))
+        with unittest.mock.patch.dict(os.environ, {"PATH": path, "RS_STEMS_DRM": mixed, "RS_STEMS_SPARE": "0000:04:00.0",
+                                                   "RS_STEMS_VK": "0000:04:00.0"}):
+            run = self.run_it(["--vulkan"])
+        said = run.output.text()
+        self.assertEqual(run.status, 0, said)
+        self.assertIn("Vulkan doesn't list the AMD GPU (0000:03:00.0), so Song Stems can't separate there.", said)
+        self.assertNotIn("the NVIDIA GPU (0000:04:00.0)", said)
+        self.assertNotIn("rs-stems: Vulkan's GPUs", said)
+        self.assertIn("Done: Song Stems separates as above", said)
         # the only GPU, built in: it takes the model without the game, but not with it, so gpu/ goes again
         shutil.rmtree(os.path.join(self.stems, "gpu"))
         shutil.rmtree(os.path.join(self.stems, "drm"))
