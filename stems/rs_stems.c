@@ -1173,7 +1173,22 @@ int main(int argc, char **argv) {
   folders();
   int serving = argc == 2 && !strcmp(argv[1], "serve");
   platform_init(serving);
-  if (serving) return serve();
+  if (serving) {
+    int rc = serve();
+#ifndef __APPLE__
+    // Linux: the helper ends here at once, without what other libraries run as a program ends (atexit handlers and
+    // destructors: ONNX Runtime's, CUDA's, Dawn's, a Vulkan driver's or layer's). Those would run while the queues'
+    // threads may still be in a song or storing one, and one of them crashed the helper as it ended (a layer's, joining
+    // a thread of its own). Nothing of the helper's needs them, and what it has written is safe to cut here, as on a
+    // crash: the log goes out line by line (say); a .pcm says in its header how far it is written, and work/ is emptied
+    // at the next start (clean_work); the cache's .opus and index.tsv are written as .new and renamed only when whole
+    // (index_load removes a .opus.new left over). The kernel closes the FIFO and the lock, and keeps what is written in
+    // the mapped .pcm. Nothing is printed while serving, but stdio is flushed all the same.
+    fflush(NULL);
+    _exit(rc);
+#endif
+    return rc;
+  }
   if (argc == 2 && !strcmp(argv[1], "warm")) return warm();
   if (argc == 6 && !strcmp(argv[1], "separate")) return separate_once(argv[2], argv[3], argv[4], argv[5]);
   if (argc == 4 && !strcmp(argv[1], "decode")) return decode_once(argv[2], argv[3]);
