@@ -108,4 +108,9 @@ folder's pass; the library loads, its hooks and mid points go in, it reads the p
 volume key reaches the mod, which reads the game's mixer and shows its line of text over the frame. With
 Seven-String Guitar and Plain Packages on, their 623 edits are written and 165 mid points hooked, and the game goes
 through the title, the profiles and the main menu into Learn a Song's list. All of that with no window and no one
-playing: no mod has been played with on Linux yet, and no seven-string chart loaded.
+playing.
+
+Played on an Arch desktop (x86-64, NVIDIA's driver): a seven-string chart from RS Extended Range, converted from its
+PC archive (`_rsxr_p.psarc`) to the Mac's (`_rsxr_m.psarc`) by RS Convert, is listed and plays with Seven-String
+Guitar and Plain Packages on. The PC archive only renamed does not play: the game reads the Mac's archives, on Linux
+as on the Mac.
