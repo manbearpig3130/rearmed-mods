@@ -67,7 +67,11 @@ __attribute__((constructor)) static void colors_init(void) {
   render_match = (rs_tex_rule * (*)(int, int, uint64_t)) dlsym(RTLD_DEFAULT, "rs_render_match");
   render_replace = (int (*)(rs_tex_rule *, int, int, const void *))dlsym(RTLD_DEFAULT, "rs_render_replace");
   if (!version || version() < 1 || !render_match || !render_replace) {
+#ifdef __APPLE__
     rsm_log("colors: no render API in this RS Re-ARMed, or not on Metal: note and highway colors stay off");
+#else  // (Linux: the render API is on its only renderer, OpenGL)
+    rsm_log("colors: no render API in this RS Re-ARMed: note and highway colors stay off");
+#endif
     return;
   }
   int learn_play = !strcmp(rc_target(), "win-x86");
