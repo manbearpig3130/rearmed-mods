@@ -1,6 +1,7 @@
 """Song Stems on a GPU, in the settings app (Linux): which GPUs there are, what the helper's gpu/ was set up with, and
 the helper's gpu.sh run from Set Up GPU, Download NVIDIA's Copies and Remove (stems/README.md). An NVIDIA GPU is set up
-for CUDA; without one, a second GPU for Vulkan, as the helper separates there only on a GPU the game doesn't draw with.
+for CUDA; without one, an AMD or Intel GPU for Vulkan, where the helper separates on a card, or on a GPU built into
+the processor while the game draws with another.
 
 gpu.sh does the work and says what it does. This runs it in the background and keeps what it says as a terminal would
 show it: curl's progress bar writes over its own line. No window here: app.py draws it.

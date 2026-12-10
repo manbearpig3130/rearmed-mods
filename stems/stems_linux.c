@@ -406,11 +406,13 @@ static const OrtApi *ort_open(const char *dir, char *why, size_t whylen) {
 // --- On another GPU, through Vulkan ---
 // ONNX Runtime's WebGPU plugin (libonnxruntime_providers_webgpu.so, from its package on PyPI: gpu.sh) in gpu/, with
 // the helper's own ONNX Runtime: Dawn, in the plugin, runs the network on a GPU through the system's Vulkan
-// (libvulkan.so.1 and the GPU's driver for it). Not on the GPU the game draws with: the network's work reaches the GPU
-// in pieces that each take tens of milliseconds there, and the game's frames wait behind them (on a Ryzen 5 4650GE's
-// graphics, the main menu's 60 frames a second went to 5 while a song separated, and to 17 with the work handed over a
-// piece at a time; with the song on its CPU, 59). So a GPU of its own: a second card, or the GPU built into the
-// processor where the game draws on a card; else the CPU. RS_STEMS_GPU=shared takes the game's all the same.
+// (libvulkan.so.1 and the GPU's driver for it). Not on a GPU built into the processor that the game draws with: the
+// network's work reaches the GPU in pieces that each take tens of milliseconds there, and the game's frames wait behind
+// them (on a Ryzen 5 4650GE's graphics, the main menu's 60 frames a second went to 5 while a song separated, and to 17
+// with the work handed over a piece at a time; with the song on its CPU, 59). A card does each piece many times faster
+// (with the game on an RTX 2080 Ti, songs separated there through CUDA with no slowdown seen in play), so a card is
+// taken even where the game draws with it, though one the game doesn't draw with first; a GPU built into the processor
+// only where the game draws with another; else the CPU. RS_STEMS_GPU=shared takes the game's all the same.
 // Where Vulkan has no GPU but a software one (llvmpipe), Dawn would take that, which separates 13 times slower than the
 // CPU: only a GPU is taken. Dawn takes the GPU by its place in its own list (the plugin's adapterIndex: dawn_index),
 // and after the first segment the kernel's count of the helper's work on each GPU says it went to the one meant.
@@ -646,9 +648,10 @@ static int dawn_index(const vk_gpu *gpus, int n, int which) {
 }
 
 // The GPU to separate on, through Vulkan: 1 with its name, its place in Dawn's list and its PCI address set
-// (g_adapter, g_vk_pci); or 0 with why not. A card before a GPU built in, then a virtual machine's; not software, and
-// not one the game draws with: while serving, the game's (the helper's parent); else RS_STEMS_GAME_PID's, where it's
-// set (for a test), or those RS_STEMS_GAME_PCI names (gpu.sh's). RS_STEMS_GPU=shared lets it be the game's.
+// (g_adapter, g_vk_pci); or 0 with why not. A card the game doesn't draw with, then the card it does, then a GPU built
+// into the processor or a virtual machine's that it doesn't; never software, nor a GPU built in or a virtual machine's
+// that the game draws with. The game's: while serving, the game's (the helper's parent); else RS_STEMS_GAME_PID's,
+// where it's set (for a test), or those RS_STEMS_GAME_PCI names (gpu.sh's). RS_STEMS_GPU=shared lets any be the game's.
 static int vulkan_gpu(char *name, size_t namelen, char *why, size_t whylen) {
   vk_gpu gpus[VK_MOST];
   int n = vulkan_gpus(gpus, why, whylen);
@@ -669,32 +672,35 @@ static int vulkan_gpu(char *name, size_t namelen, char *why, size_t whylen) {
     snprintf(why, whylen, "the GPU the game draws with can't be told (its files in /proc can't be read)");
     return 0;
   }
-  static const int rank[5] = {0, 2, 3, 1, 0};  // by Vulkan's kind: a card, then built in, then a virtual machine's
-  int best = -1, theirs = -1;
+  // by Vulkan's kind (another, built in, a card, a virtual machine's, software): one the game doesn't draw with, and
+  // one it does
+  static const int apart[5] = {0, 3, 5, 2, 0}, beside[5] = {0, 0, 4, 0, 0};
+  int best = -1, score = 0, shares = 0, theirs = -1;
   char others[300] = "";
   for (int i = 0; i < n; i++) {
-    if (!rank[gpus[i].kind]) {
+    if (!apart[gpus[i].kind]) {
       size_t m = strlen(others);
       snprintf(others + m, sizeof others - m, "%s%s", m ? ", " : "", gpus[i].name);
       continue;
     }
     int its = 0;  // the game's: one it draws with, or, where it draws with any, one whose address isn't known
     for (int j = 0; j < n_game && !its; j++) its = !*gpus[i].pci || !strcmp(gpus[i].pci, games[j]);
-    if (its) {
-      if (theirs < 0) theirs = i;
-    } else if (best < 0 || rank[gpus[i].kind] > rank[gpus[best].kind])
-      best = i;
+    if (its && theirs < 0) theirs = i;
+    int sc = its ? beside[gpus[i].kind] : apart[gpus[i].kind];
+    if (sc > score) best = i, score = sc, shares = its;
   }
   if (best < 0) {
     if (theirs >= 0)
       snprintf(why, whylen,
-               "%.250s is the GPU the game draws with, and separating there holds up its frames "
-               "(RS_STEMS_GPU=shared uses it all the same)", gpus[theirs].name);
+               "%.250s, which the game draws with, is %s, and separating there holds up the game's frames "
+               "(RS_STEMS_GPU=shared uses it all the same)", gpus[theirs].name,
+               gpus[theirs].kind == 3 ? "a virtual machine's" : "built into the processor");
     else
       snprintf(why, whylen, "Vulkan has no GPU%s%.250s", *others ? ", only " : "", others);
     return 0;
   }
-  snprintf(name, namelen, "%s%s%s", gpus[best].name, *gpus[best].pci ? ", at " : "", gpus[best].pci);
+  snprintf(name, namelen, "%s%s%s%s", gpus[best].name, *gpus[best].pci ? ", at " : "", gpus[best].pci,
+           shares ? ", which the game draws with too" : "");
   snprintf(g_adapter, sizeof g_adapter, "%d", dawn_index(gpus, n, best));
   snprintf(g_vk_pci, sizeof g_vk_pci, "%s", gpus[best].pci);
   return 1;
@@ -815,7 +821,7 @@ static int load_locked(const char *home, double *secs, char *err, size_t errlen)
   snprintf(g_model_path, sizeof g_model_path, "%s/%s", home, MODEL_NAME);
   if (access(g_model_path, R_OK)) FAIL("no model at %s (stems/install.sh)", g_model_path);
   int gpu = 0, nvidia = 0;  // gpu: 1 through CUDA, 2 through Vulkan
-  char plugin[4300] = "", vulkan[256] = "";
+  char plugin[4300] = "", vulkan[320] = "";
   if (!g_ort) {
     const char *e = getenv("RS_STEMS_GPU");
     char dir[4200], cuda[4300], nv[4300];

@@ -16,6 +16,7 @@ import threading
 import time
 import unittest
 import unittest.mock
+import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -680,6 +681,53 @@ class TheGpu(unittest.TestCase):
         self.assertIn(gpu.SCRIPT + " --download", terminal.stdout)
         self.assertEqual(sorted(os.listdir(self.stems)), ["bin", "gpu.sh", "rs-stems"])  # nothing downloaded
 
+    def test_the_helpers_gpu_sh_through_vulkan(self):
+        """stems/gpu.sh itself, through Vulkan, with stand-ins for the download, the loader and the helper: kept where the
+        model goes to a GPU with the game on one, and not set up where the only GPU is built into the processor."""
+        bin_ = os.path.join(self.stems, "bin")
+        os.makedirs(bin_)
+        wheel = os.path.join(self.stems, "webgpu.whl")
+        with zipfile.ZipFile(wheel, "w") as z:
+            z.writestr("onnxruntime_ep_webgpu/libonnxruntime_providers_webgpu.so", "plugin")
+        # the helper: on the GPU the game doesn't draw with (it takes the one RS_STEMS_SPARE names), else, with no game,
+        # on the GPU; with the game on the only one, on the CPU
+        helper = ('case "$RS_STEMS_GAME_PCI" in\n'
+                  '  "") echo "model loaded in 1.0 s, on the GPU: Test GPU" ;;\n'
+                  '  "$RS_STEMS_SPARE") echo "model loaded in 1.0 s, on the CPU (it is the game\'s)" ;;\n'
+                  '  *) [ -n "$RS_STEMS_SPARE" ] && echo "model loaded in 1.0 s, on the GPU: $RS_STEMS_SPARE" ||'
+                  ' echo "model loaded in 1.0 s, on the CPU (it is the game\'s)" ;;\n'
+                  'esac')
+        for name, text in (("nvidia-smi", "exit 9"), ("sha256sum", "cat >/dev/null"),
+                           ("ldconfig", 'echo "  libvulkan.so.1 (libc6,x86-64) => /usr/lib/libvulkan.so.1"'),
+                           ("curl", 'while [ "$1" != -o ]; do shift; done; cp "%s" "$2"' % wheel), ("rs-stems", helper)):
+            where = self.stems if name == "rs-stems" else bin_
+            with open(os.path.join(where, name), "w") as f:
+                f.write("#!/bin/sh\n" + text + "\n")
+            os.chmod(os.path.join(where, name), 0o755)
+        shutil.copy(os.path.join(HERE, "..", "..", "stems", gpu.SCRIPT), self.stems)
+        path = bin_ + os.pathsep + os.environ.get("PATH", "")
+        # an AMD card and Intel's built in: with the game on either, the helper has the other
+        two = self.drm(("card0", "0000:03:00.0", "0x1002"), ("card1", "0000:00:02.0", "0x8086"))
+        with unittest.mock.patch.dict(os.environ, {"PATH": path, "RS_STEMS_DRM": two, "RS_STEMS_SPARE": "0000:00:02.0"}):
+            run = self.run_it(["--vulkan"])
+        said = run.output.text()
+        self.assertEqual(run.status, 0, said)
+        self.assertIn("  the game on AMD (0000:03:00.0): on the GPU: 0000:00:02.0", said)
+        self.assertIn("Done: Song Stems separates as above", said)
+        self.assertEqual(gpu.set_up(self.stems), gpu.VULKAN)
+        # the only GPU, built in: it takes the model without the game, but not with it, so gpu/ goes again
+        shutil.rmtree(os.path.join(self.stems, "gpu"))
+        shutil.rmtree(os.path.join(self.stems, "drm"))
+        one = self.drm(("card0", "0000:00:02.0", "0x8086"))
+        with unittest.mock.patch.dict(os.environ, {"PATH": path, "RS_STEMS_DRM": one, "RS_STEMS_SPARE": ""}):
+            run = self.run_it(["--vulkan"])
+        said = run.output.text()
+        self.assertEqual(run.status, 1, said)
+        self.assertIn("  the game on Intel (0000:00:02.0): on the CPU (it is the game's)", said)
+        self.assertIn("Not set up: the GPU takes the model, but it is built into the processor", said)
+        self.assertFalse(gpu.set_up(self.stems))
+        self.assertFalse(os.path.exists(os.path.join(self.stems, "gpu")))
+
     def test_the_helpers_gpu_sh_with_an_nvidia_driver_too_old_for_cuda(self):
         """An NVIDIA driver whose nvidia-smi gives the card's name but not its compute capability: told so, and not
         set up through Vulkan behind the player's back."""
@@ -893,27 +941,36 @@ class TheWindow(Folders):
         self.click(under, "Remove")
         self.wait_for(captions.STEMS_GPU, under)
         self.assertFalse(os.path.exists(os.path.join(stems, "gpu")))
-        # without an NVIDIA GPU, a second one through Vulkan
-        w.nvidia, w.gpus = "", ["AMD", "Intel"]
+        # without an NVIDIA GPU, an AMD or Intel one through Vulkan: one GPU, or one of two
+        w.nvidia, w.gpus = "", ["AMD"]
         w.rebuild("SongStems")
         self.pump()
-        self.assertIn("Separates on the CPU. With 2 GPUs (AMD, Intel), it can use one the game doesn't draw with, once "
-                      "it is set up.", self.labels(under))
+        self.assertIn("Separates on the CPU. It can separate on the GPU through Vulkan, once it is set up.",
+                      self.labels(under))
+        w.gpus = ["AMD", "Intel"]
+        w.rebuild("SongStems")
+        self.pump()
+        self.assertIn("Separates on the CPU. It can separate on a GPU through Vulkan, once it is set up.",
+                      self.labels(under))
         self.assertIn(captions.STEMS_GPU_VULKAN, self.labels(under))
         self.click(under, "Set Up GPU")
         self.wait_for("Separates on the GPU: %s." % gpu.VULKAN, under)
         self.assertIsNotNone(w.gpu_view)  # (what it said stays: where the model goes, with the game on each GPU)
-        # a GPU set up for Vulkan where the game's is the only one, an AMD one or an NVIDIA one
+        # set up for Vulkan, with the game's GPU the only one: its check said that one can be shared
         for w.nvidia, w.gpus in (("", ["AMD"]), ("Test GPU", ["NVIDIA"]), ("Test GPU", [])):
             w.rebuild("SongStems")
             self.pump()
-            self.assertTrue(any(t.startswith("Set up for Vulkan, but the only GPU") for t in self.labels(under)))
+            self.assertIn("Separates on the GPU: %s." % gpu.VULKAN, self.labels(under))
         w.nvidia, w.gpus = "", ["AMD"]
         w.rebuild("SongStems")
         self.pump()
         self.click(under, "Remove")
+        self.wait_for("Separates on the CPU. It can separate on the GPU through Vulkan, once it is set up.", under)
         # and where there is no GPU to use, only why it separates on the CPU
-        self.wait_for(captions.STEMS_NO_GPU, under)
+        w.gpus = []
+        w.rebuild("SongStems")
+        self.pump()
+        self.assertIn(captions.STEMS_NO_GPU, self.labels(under))
 
 
 if __name__ == "__main__":

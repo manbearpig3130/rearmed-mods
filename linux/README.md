@@ -94,9 +94,10 @@ makes. Where the Mac has the Neural Engine, Linux has the CPU, which on a 6-core
 song while the game plays; an NVIDIA GPU does a song in seconds, once `gpu.sh` in the helper's folder has downloaded
 ONNX Runtime's GPU package there, for the system's CUDA and cuDNN (from the distribution), or with `--download` also
 NVIDIA's own copies of them (1.3 to 1.9 GB, with nothing installed on the system). Without an NVIDIA GPU, `gpu.sh`
-downloads ONNX Runtime's WebGPU plugin (7 MB) for another GPU, through the system's Vulkan, which the helper uses only
-where the game draws with a different GPU: separating on the game's own slowed its frames to a few a second. The app
-runs it from Song Stems' settings (**Set Up GPU**, where `nvidia-smi` finds a card or the system has two GPUs;
+downloads ONNX Runtime's WebGPU plugin (7 MB) for an AMD or Intel GPU, through the system's Vulkan: a graphics card the
+helper uses beside the game, but a GPU built into the processor only where the game draws with another, as separating on
+the game's own slowed its frames to a few a second there. The app runs it from Song Stems' settings (**Set Up GPU**,
+where `nvidia-smi` finds a card or the system lists a GPU;
 `gui/gpu.py`), shows what it says, and offers the download when the system's CUDA won't do. An update of the mods keeps
 what it set up.
 

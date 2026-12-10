@@ -19,16 +19,17 @@
 # Another GPU, or any with --vulkan: ONNX Runtime's WebGPU plugin (its package on PyPI, onnxruntime-ep-webgpu, 7 MB,
 # checked against its SHA-256) in gpu/, which runs the helper's own ONNX Runtime on the GPU through the system's Vulkan
 # (libvulkan.so.1 and the GPU's driver for it, which a desktop has for Steam's games). While the game runs, the helper
-# uses a GPU the game doesn't draw with: a second card, or the GPU built into the processor where the game draws on a
-# card. On the GPU the game draws with, its frames wait behind the separation (a main menu at 60 frames a second went
-# to 5), so with that one alone the helper separates on the CPU, unless RS_STEMS_GPU=shared is set (stems_linux.c).
+# uses a card, one the game doesn't draw with first, or a GPU built into the processor where the game draws with
+# another; never the GPU built in that the game draws with, as its frames wait behind the separation there (a main
+# menu at 60 frames a second went to 5), unless RS_STEMS_GPU=shared is set (stems_linux.c). It loads the model with
+# the game on each GPU in turn, and keeps gpu/ where any of them took it.
 #
 # Either needs no root, and writes nowhere but gpu/.
 #
 #   sh gpu.sh                  set it up: CUDA with the system's CUDA for an NVIDIA GPU, else Vulkan (or again)
 #   sh gpu.sh --download       NVIDIA: set it up with NVIDIA's own copies, downloaded
 #   sh gpu.sh --cuda 12        NVIDIA: CUDA 12 (or 13) whatever the card, with either
-#   sh gpu.sh --vulkan         through Vulkan, whatever the GPU (an NVIDIA card too, beside another)
+#   sh gpu.sh --vulkan         through Vulkan, whatever the GPU (an NVIDIA card too)
 #   sh gpu.sh --remove         take it away: the helper separates on the CPU
 #
 # The helper takes it up the next time the game starts it: start the game again, or turn Song Stems off and on. At the
@@ -236,30 +237,27 @@ case $smi in
     [ -n "$notes" ] && cp "$notes" "$new/ThirdPartyNotices-onnxruntime-ep-webgpu.txt"
     echo "Vulkan: ONNX Runtime's WebGPU plugin $webgpu, with the system's Vulkan" >"$new/README.txt"
     put_in_place
-    if [ "$count" = 1 ]; then
-      echo "Loading the model on the GPU:"
-      if warm; then
-        keep
-        echo "  $where"
-        echo "Done, but this is the only GPU, and the game draws with it: while the game runs, Song Stems separates" \
-          "on the CPU, as separating there would hold up the game's frames (RS_STEMS_GPU=shared uses it all the" \
-          "same). $say_remove takes it away."
-        exit 0
-      fi
-    else
-      # as the helper chooses while the game runs: the game on each GPU in turn, and where the model goes then
-      echo "Loading the model where the helper would separate, with the game on each GPU:"
-      ok=0
-      for d in $devs; do
-        if warm "${d%/*}"; then ok=1; fi
-        echo "  the game on $(maker "${d#*/}") (${d%/*}): ${where:-$said}"
-      done
-      if [ "$ok" = 1 ]; then
-        keep
-        echo "Done: Song Stems separates as above from the next time the game starts its helper (start the game" \
-          "again, or turn Song Stems off and on). $say_remove takes it away."
-        exit 0
-      fi
+    # as the helper chooses while the game runs: the game on each GPU in turn, and where the model goes then
+    echo "Loading the model where the helper would separate, with the game on each GPU:"
+    ok=0
+    for d in $devs; do
+      if warm "${d%/*}"; then ok=1; fi
+      echo "  the game on $(maker "${d#*/}") (${d%/*}): ${where:-$said}"
+    done
+    if [ "$ok" = 1 ]; then
+      keep
+      echo "Done: Song Stems separates as above from the next time the game starts its helper (start the game" \
+        "again, or turn Song Stems off and on). $say_remove takes it away."
+      exit 0
+    fi
+    # never on a GPU: each is built into the processor, and the game's while it draws with it. Does the GPU take the
+    # model at all, without the game?
+    if warm; then
+      drop
+      echo "Not set up: the GPU takes the model, but it is built into the processor, and the game draws with it." \
+        "Separating there would hold up the game's frames, so Song Stems separates on the CPU, and gpu/ is removed" \
+        "again. To use it all the same, set RS_STEMS_GPU=shared for the game and for this."
+      exit 1
     fi
     drop
     echo "The GPU didn't take the model, so gpu/ is removed again and Song Stems separates on the CPU:" >&2

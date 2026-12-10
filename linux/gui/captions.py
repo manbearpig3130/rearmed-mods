@@ -65,11 +65,11 @@ STEMS_GPU = ("Set Up GPU uses CUDA 13 (or 12.8 or later) and cuDNN 9 from your d
              "GPU package into Song Stems' folder (250 to 470 MB). Without them it says how to install them, or downloads "
              "NVIDIA's own copies there instead (1.3 to 1.9 GB), with nothing installed on the system.")
 STEMS_GPU_VULKAN = ("Set Up GPU downloads ONNX Runtime's WebGPU plugin (7 MB) into Song Stems' folder and uses your "
-                    "system's Vulkan drivers; without them, it says what to install. While the game runs, songs separate "
-                    "on a GPU the game doesn't draw with.")
-STEMS_NO_GPU = ("Songs separate on the CPU. They can be set up here to separate on an NVIDIA GPU (GTX 10 or later) with "
-                "its driver, or on a second AMD or Intel GPU. A single AMD or Intel GPU isn't used, as it is the one "
-                "the game draws with.")
+                    "system's Vulkan drivers; without them, it says what to install. A graphics card separates beside "
+                    "the game. A GPU built into the processor separates only while the game draws with another, as "
+                    "sharing it slows the game.")
+STEMS_NO_GPU = ("Songs separate on the CPU, as no GPU was found. An NVIDIA GPU (GTX 10 or later) with its driver, or an "
+                "AMD or Intel GPU with Vulkan, can be set up here.")
 SECONDARY_MONITOR = ("The screen's top left corner, from the top left of the main screen, in the desktop's pixels. When the "
                      "game starts, full screen goes to that screen. A window moves there too on X11; on Wayland the desktop "
                      "places windows itself.")

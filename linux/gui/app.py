@@ -825,10 +825,9 @@ class App(Gtk.Window):
         if self.nvidia is None:
             self.nvidia = gpu_module.nvidia_gpu() or ""
             self.gpus = gpu_module.gpus()
-        # the GPUs, with an NVIDIA card its driver reports where the kernel listed none; one is the game's, and
-        # Vulkan's setup is only for a second
-        count = len(self.gpus) + (1 if self.nvidia and "NVIDIA" not in self.gpus else 0)
-        vulkan = not self.nvidia and count > 1
+        # without NVIDIA's driver, Vulkan's setup for the GPUs the kernel lists: its check says where the helper would
+        # separate with the game on each (a GPU built into the processor isn't used while the game draws with it)
+        vulkan = not self.nvidia and bool(self.gpus)
         run, now = self.gpu_run, gpu_module.set_up(stems)
         self.gpu_view = None
 
@@ -852,10 +851,6 @@ class App(Gtk.Window):
             stop.connect("clicked", lambda *_: run.stop())
             out.append(hbox(spinner, label("Taking the GPU's setup away…" if "--remove" in run.args
                                            else "Setting up the GPU…"), spacer(), stop))
-        elif now == gpu_module.VULKAN and count < 2:
-            out.append(hbox(icon("dialog-warning-symbolic", "warning-icon"),
-                            label("Set up for Vulkan, but the only GPU is the one the game draws with, so songs separate "
-                                  "on the CPU while it runs.", wrap=True), spacer(), button("Remove", ["--remove"])))
         elif now:
             out.append(hbox(icon("emblem-ok-symbolic", "good-icon"), label("Separates on the GPU: %s." % now, wrap=True),
                             spacer(), button("Remove", ["--remove"])))
@@ -863,8 +858,8 @@ class App(Gtk.Window):
             out.append(hbox(label("Separates on the CPU. The %s does a song in seconds, once it is set up." % self.nvidia,
                                   wrap=True), spacer(), button("Set Up GPU", [], True)))
         elif vulkan:
-            out.append(hbox(label("Separates on the CPU. With %d GPUs (%s), it can use one the game doesn't draw with, "
-                                  "once it is set up." % (len(self.gpus), ", ".join(self.gpus)), wrap=True),
+            out.append(hbox(label("Separates on the CPU. It can separate on %s through Vulkan, once it is set up."
+                                  % ("the GPU" if len(self.gpus) == 1 else "a GPU"), wrap=True),
                             spacer(), button("Set Up GPU", ["--vulkan"], True)))
         else:
             return out + [caption(captions.STEMS_NO_GPU)]
