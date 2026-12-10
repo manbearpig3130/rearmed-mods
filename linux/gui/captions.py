@@ -60,12 +60,16 @@ STEMS = ("0% takes the part out, 100% is the song as it is. A bass tone takes ou
          "The level is also a line of the volume mixer in the game, with its own key, and stays for the next songs. Each "
          "song is separated once, the first time you play it, and kept: on the CPU that takes a few minutes, and until "
          "a stretch of the song is ready it plays as it is. The songs you play most stay when the space runs out.")
-# Song Stems on an NVIDIA GPU: what Set Up GPU (the helper's gpu.sh) does, and where there is none
+# Song Stems on a GPU: what Set Up GPU (the helper's gpu.sh) does for CUDA and for Vulkan, and where there is none
 STEMS_GPU = ("Set Up GPU uses CUDA 13 (or 12.8 or later) and cuDNN 9 from your distribution, and downloads ONNX Runtime's "
              "GPU package into Song Stems' folder (250 to 470 MB). Without them it says how to install them, or downloads "
              "NVIDIA's own copies there instead (1.3 to 1.9 GB), with nothing installed on the system.")
-STEMS_NO_GPU = ("Songs separate on the CPU. With an NVIDIA GPU (GTX 10 or later) and its driver, they can be set up here "
-                "to separate on it, a song in seconds. AMD and Intel GPUs aren't used.")
+STEMS_GPU_VULKAN = ("Set Up GPU downloads ONNX Runtime's WebGPU plugin (7 MB) into Song Stems' folder and uses your "
+                    "system's Vulkan drivers; without them, it says what to install. While the game runs, songs separate "
+                    "on a GPU the game doesn't draw with.")
+STEMS_NO_GPU = ("Songs separate on the CPU. They can be set up here to separate on an NVIDIA GPU (GTX 10 or later) with "
+                "its driver, or on a second AMD or Intel GPU. A single AMD or Intel GPU isn't used, as it is the one "
+                "the game draws with.")
 SECONDARY_MONITOR = ("The screen's top left corner, from the top left of the main screen, in the desktop's pixels. When the "
                      "game starts, full screen goes to that screen. A window moves there too on X11; on Wayland the desktop "
                      "places windows itself.")

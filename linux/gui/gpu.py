@@ -1,5 +1,6 @@
-"""Song Stems on an NVIDIA GPU, in the settings app (Linux): whether there is one, what the helper's gpu/ was set up
-with, and the helper's gpu.sh run from Set Up GPU, Download NVIDIA's Copies and Remove (stems/README.md).
+"""Song Stems on a GPU, in the settings app (Linux): which GPUs there are, what the helper's gpu/ was set up with, and
+the helper's gpu.sh run from Set Up GPU, Download NVIDIA's Copies and Remove (stems/README.md). An NVIDIA GPU is set up
+for CUDA; without one, a second GPU for Vulkan, as the helper separates there only on a GPU the game doesn't draw with.
 
 gpu.sh does the work and says what it does. This runs it in the background and keeps what it says as a terminal would
 show it: curl's progress bar writes over its own line. No window here: app.py draws it.
@@ -14,6 +15,8 @@ import threading
 SCRIPT = "gpu.sh"
 GPU = "gpu"
 NEEDS_DOWNLOAD = 3  # gpu.sh's status when the system's CUDA and cuDNN won't do, and --download may
+VULKAN = "Vulkan, with ONNX Runtime's WebGPU plugin"  # what set_up says of a gpu/ set up for Vulkan
+MAKERS = {"0x1002": "AMD", "0x8086": "Intel", "0x10de": "NVIDIA"}
 
 
 def nvidia_gpu(run=subprocess.run):
@@ -27,14 +30,32 @@ def nvidia_gpu(run=subprocess.run):
     return (lines[0].strip() or None) if lines else None
 
 
+def gpus(drm="/sys/class/drm"):
+    """The GPUs the kernel has, each once (by its PCI device, as gpu.sh counts them): their makers ("AMD"), or "GPU"."""
+    found = {}
+    try:
+        cards = sorted(n for n in os.listdir(drm) if n.startswith("card") and n[4:].isdigit())
+    except OSError:
+        return []
+    for card in cards:
+        device = os.path.join(drm, card, "device")
+        try:
+            with open(os.path.join(device, "vendor")) as f:
+                vendor = f.read().strip()
+        except OSError:
+            continue  # (a framebuffer of the firmware's, not a GPU)
+        found.setdefault(os.path.realpath(device), MAKERS.get(vendor, "GPU"))
+    return list(found.values())
+
+
 def can_set_up(stems):
     """The helper's folder has gpu.sh (a helper from before it hasn't)."""
     return os.path.isfile(os.path.join(stems, SCRIPT))
 
 
 def set_up(stems):
-    """What the helper's gpu/ was set up with ("CUDA 13, with the system's CUDA and cuDNN"), from the README.txt gpu.sh
-    leaves in it, or None when there is no gpu/."""
+    """What the helper's gpu/ was set up with ("CUDA 13, with the system's CUDA and cuDNN", or VULKAN), from the
+    README.txt gpu.sh leaves in it, or None when there is no gpu/."""
     folder = os.path.join(stems, GPU)
     if not os.path.isdir(folder):
         return None
@@ -43,6 +64,8 @@ def set_up(stems):
             cuda = f.readline().split(":", 1)[0].strip()
     except OSError:
         cuda = ""
+    if cuda == "Vulkan":
+        return VULKAN
     via = ("NVIDIA's copies of CUDA and cuDNN" if os.path.isdir(os.path.join(folder, "nvidia"))
            else "the system's CUDA and cuDNN")
     return "%s, with %s" % (cuda, via) if cuda.startswith("CUDA") else "With " + via

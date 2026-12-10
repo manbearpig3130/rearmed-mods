@@ -522,6 +522,8 @@ FAKE_GPU_SH = r"""case "${1:-}" in
   printf 'Downloading:\n  nvidia.whl\n#####      10.0%%\r##########  100.0%%\n'
   mkdir -p gpu/nvidia && echo "CUDA 13: ONNX Runtime 1.32.0, with NVIDIA's copies in gpu/nvidia" > gpu/README.txt
   echo Done; exit 0 ;;
+--vulkan) printf 'Downloading:\n  webgpu.whl\n' && mkdir -p gpu
+  echo "Vulkan: ONNX Runtime's WebGPU plugin 0.6.0, with the system's Vulkan" > gpu/README.txt; echo Done; exit 0 ;;
 --remove) rm -rf gpu; echo Removed; exit 0 ;;
 --wait) mkdir gpu.new gpu.old; echo ready; sleep 30; exit 0 ;;
 *) echo "Song Stems on the GPU needs CUDA 13 and cuDNN 9."; echo "  sudo pacman -S cuda cudnn"
@@ -531,7 +533,7 @@ esac
 
 
 class TheGpu(unittest.TestCase):
-    """Song Stems on an NVIDIA GPU (gpu.py): what the settings show of it, and the helper's gpu.sh run from them."""
+    """Song Stems on a GPU (gpu.py): what the settings show of it, and the helper's gpu.sh run from them."""
 
     def setUp(self):
         self.stems = tempfile.mkdtemp(prefix="rsm-gpu-")
@@ -582,8 +584,60 @@ class TheGpu(unittest.TestCase):
         self.assertEqual(gpu.set_up(self.stems), "CUDA 13, with NVIDIA's copies of CUDA and cuDNN")
         os.remove(os.path.join(folder, "README.txt"))
         self.assertEqual(gpu.set_up(self.stems), "With NVIDIA's copies of CUDA and cuDNN")
+        with open(os.path.join(folder, "README.txt"), "w") as f:
+            f.write("Vulkan: ONNX Runtime's WebGPU plugin 0.6.0, with the system's Vulkan\n")
+        shutil.rmtree(os.path.join(folder, "nvidia"))
+        self.assertEqual(gpu.set_up(self.stems), gpu.VULKAN)
         os.remove(os.path.join(self.stems, gpu.SCRIPT))
         self.assertFalse(gpu.can_set_up(self.stems))
+
+    def drm(self, *cards):
+        """A stand-in for /sys/class/drm: each card (name, its PCI device, its vendor or None), as the kernel has them."""
+        drm = os.path.join(self.stems, "drm")
+        for name, device, vendor in cards:
+            folder = os.path.join(self.stems, "pci", device)
+            os.makedirs(os.path.join(drm, name), exist_ok=True)
+            os.makedirs(folder, exist_ok=True)
+            if vendor:
+                with open(os.path.join(folder, "vendor"), "w") as f:
+                    f.write(vendor + "\n")
+            os.symlink(folder, os.path.join(drm, name, "device"))
+        return drm
+
+    def test_the_gpus(self):
+        drm = self.drm(("card0", "0000:03:00.0", "0x1002"), ("card0-DP-1", "0000:03:00.0", "0x1002"),
+                       ("renderD128", "0000:03:00.0", "0x1002"), ("card1", "simple-framebuffer.0", None),
+                       ("card2", "0000:00:02.0", "0x8086"), ("card3", "0000:01:00.0", "0x1af4"))
+        self.assertEqual(gpu.gpus(drm), ["AMD", "Intel", "GPU"])
+        self.assertEqual(gpu.gpus(os.path.join(self.stems, "none")), [])
+
+    def test_the_helpers_gpu_sh_on_a_system_without_vulkan(self):
+        """stems/gpu.sh itself, for two AMD GPUs and no NVIDIA one, where the loader has no Vulkan: it says what to
+        install, and downloads nothing."""
+        bin_ = os.path.join(self.stems, "bin")
+        os.makedirs(bin_)
+        for name, text in (("nvidia-smi", "exit 9"), ("ldconfig", "exit 0"), ("curl", "exit 1"), ("rs-stems", "exit 1")):
+            where = self.stems if name == "rs-stems" else bin_
+            with open(os.path.join(where, name), "w") as f:
+                f.write("#!/bin/sh\n" + text + "\n")
+            os.chmod(os.path.join(where, name), 0o755)
+        shutil.copy(os.path.join(HERE, "..", "..", "stems", gpu.SCRIPT), self.stems)
+        drm = self.drm(("card0", "0000:03:00.0", "0x1002"), ("card1", "0000:0a:00.0", "0x1002"))
+        env = {"PATH": bin_ + os.pathsep + os.environ.get("PATH", ""), "RS_STEMS_DRM": drm}
+        with unittest.mock.patch.dict(os.environ, env):
+            run = self.run_it([])
+            wrong = self.run_it(["--vulkan", "--download"])
+            os.environ["RS_STEMS_DRM"] = os.path.join(self.stems, "none")
+            none = self.run_it(["--vulkan"])
+        said = run.output.text()
+        self.assertEqual(run.status, 1, said)
+        self.assertIn("GPUs: AMD (0000:03:00.0), AMD (0000:0a:00.0)", said)
+        self.assertIn("Song Stems on the GPU needs Vulkan", said)
+        self.assertIn("then Set Up GPU again:", said)
+        self.assertEqual(wrong.status, 2)
+        self.assertEqual(none.status, 1)
+        self.assertIn("No GPU found", none.output.text())
+        self.assertEqual(sorted(os.listdir(self.stems)), ["bin", "drm", "gpu.sh", "pci", "rs-stems"])  # nothing downloaded
 
     def test_a_system_without_cuda_is_offered_the_download(self):
         run = self.run_it([])
@@ -625,6 +679,25 @@ class TheGpu(unittest.TestCase):
         self.assertIn("then run this again:", terminal.stdout)
         self.assertIn(gpu.SCRIPT + " --download", terminal.stdout)
         self.assertEqual(sorted(os.listdir(self.stems)), ["bin", "gpu.sh", "rs-stems"])  # nothing downloaded
+
+    def test_the_helpers_gpu_sh_with_an_nvidia_driver_too_old_for_cuda(self):
+        """An NVIDIA driver whose nvidia-smi gives the card's name but not its compute capability: told so, and not
+        set up through Vulkan behind the player's back."""
+        bin_ = os.path.join(self.stems, "bin")
+        os.makedirs(bin_)
+        for name, text in (("nvidia-smi", 'case "$*" in *compute_cap*) exit 2 ;; *) echo "GeForce GTX 980, 470.256.02" ;; '
+                                          'esac'), ("curl", "exit 1"), ("rs-stems", "exit 1")):
+            where = self.stems if name == "rs-stems" else bin_
+            with open(os.path.join(where, name), "w") as f:
+                f.write("#!/bin/sh\n" + text + "\n")
+            os.chmod(os.path.join(where, name), 0o755)
+        shutil.copy(os.path.join(HERE, "..", "..", "stems", gpu.SCRIPT), self.stems)
+        with unittest.mock.patch.dict(os.environ, {"PATH": bin_ + os.pathsep + os.environ.get("PATH", "")}):
+            run = self.run_it([])
+        self.assertEqual(run.status, 1, run.output.text())
+        self.assertIn("GeForce GTX 980, 470.256.02: an NVIDIA GPU, whose driver doesn't give its compute capability",
+                      run.output.text())
+        self.assertNotIn("Downloading", run.output.text())
 
     def test_stopping_it_stops_what_it_runs_and_tidies_up(self):
         run = self.run_it(["--wait"], stop_at="ready")  # (its sleep of 30 s goes with it, or this waits for it)
@@ -820,11 +893,27 @@ class TheWindow(Folders):
         self.click(under, "Remove")
         self.wait_for(captions.STEMS_GPU, under)
         self.assertFalse(os.path.exists(os.path.join(stems, "gpu")))
-        # and where there is no NVIDIA GPU, only why it separates on the CPU
-        w.nvidia = ""
+        # without an NVIDIA GPU, a second one through Vulkan
+        w.nvidia, w.gpus = "", ["AMD", "Intel"]
         w.rebuild("SongStems")
         self.pump()
-        self.assertIn(captions.STEMS_NO_GPU, self.labels(under))
+        self.assertIn("Separates on the CPU. With 2 GPUs (AMD, Intel), it can use one the game doesn't draw with, once "
+                      "it is set up.", self.labels(under))
+        self.assertIn(captions.STEMS_GPU_VULKAN, self.labels(under))
+        self.click(under, "Set Up GPU")
+        self.wait_for("Separates on the GPU: %s." % gpu.VULKAN, under)
+        self.assertIsNotNone(w.gpu_view)  # (what it said stays: where the model goes, with the game on each GPU)
+        # a GPU set up for Vulkan where the game's is the only one, an AMD one or an NVIDIA one
+        for w.nvidia, w.gpus in (("", ["AMD"]), ("Test GPU", ["NVIDIA"]), ("Test GPU", [])):
+            w.rebuild("SongStems")
+            self.pump()
+            self.assertTrue(any(t.startswith("Set up for Vulkan, but the only GPU") for t in self.labels(under)))
+        w.nvidia, w.gpus = "", ["AMD"]
+        w.rebuild("SongStems")
+        self.pump()
+        self.click(under, "Remove")
+        # and where there is no GPU to use, only why it separates on the CPU
+        self.wait_for(captions.STEMS_NO_GPU, under)
 
 
 if __name__ == "__main__":

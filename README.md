@@ -482,9 +482,11 @@ What each mod does, its settings, and how it differs from RSMods on Windows.
     (`sudo pacman -S cuda cudnn` on Arch), and downloads ONNX Runtime's GPU package into the helper's folder
     (250 MB). Without them it says what to install, and **Download NVIDIA's Copies** (`--download`) downloads
     NVIDIA's own copies of CUDA and cuDNN there instead (1.3 GB for an RTX 20 or later, 1.9 GB for an older card),
-    with nothing installed on the system. **Remove** takes it away. AMD and Intel GPUs aren't used. The part goes out
-    once the separation is 20 seconds ahead of the song, or done; one that falls behind gives the part back until it
-    is ahead again, rather than for a moment at a time.
+    with nothing installed on the system. **Remove** takes it away. Without an NVIDIA GPU, where the computer has a
+    second GPU, AMD's or Intel's, **Set Up GPU** downloads ONNX Runtime's WebGPU plugin (7 MB) and separates through
+    Vulkan, on a GPU the game doesn't draw with: separating on the game's own slowed it to a few frames a second, so
+    with one GPU songs stay on the CPU. The part goes out once the separation is 20 seconds ahead of the song, or done;
+    one that falls behind gives the part back until it is ahead again, rather than for a moment at a time.
   * `SongStems`, `[Mod Settings] SongStemsGuitarLevel` (0), `SongStemsBassLevel` (0), `SongStemsCacheMB` (500),
     `[Audio Keybindings] SongStemVolumeKey` (4)
   * Needs RS Re-ARMed 1.12.0 (the hook point `ak_src_submit` and the codebook names).

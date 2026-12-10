@@ -145,6 +145,7 @@ class App(Gtk.Window):
         self.badges = {}           # page name -> its count's label
         self.loading = False       # widgets are being filled: their handlers write nothing
         self.nvidia = None         # the NVIDIA GPU's name ("" for none), once Song Stems' settings have asked
+        self.gpus = []             # and the GPUs' makers, then
         self.gpu_run = None        # gpu.sh, run from Song Stems' settings: while it runs, and what it said after
         self.gpu_view = None       # where Song Stems' settings show what it says
         self.gpu_pending = False   # a showing of it is on its way
@@ -823,6 +824,11 @@ class App(Gtk.Window):
             return []
         if self.nvidia is None:
             self.nvidia = gpu_module.nvidia_gpu() or ""
+            self.gpus = gpu_module.gpus()
+        # the GPUs, with an NVIDIA card its driver reports where the kernel listed none; one is the game's, and
+        # Vulkan's setup is only for a second
+        count = len(self.gpus) + (1 if self.nvidia and "NVIDIA" not in self.gpus else 0)
+        vulkan = not self.nvidia and count > 1
         run, now = self.gpu_run, gpu_module.set_up(stems)
         self.gpu_view = None
 
@@ -846,12 +852,20 @@ class App(Gtk.Window):
             stop.connect("clicked", lambda *_: run.stop())
             out.append(hbox(spinner, label("Taking the GPU's setup away…" if "--remove" in run.args
                                            else "Setting up the GPU…"), spacer(), stop))
+        elif now == gpu_module.VULKAN and count < 2:
+            out.append(hbox(icon("dialog-warning-symbolic", "warning-icon"),
+                            label("Set up for Vulkan, but the only GPU is the one the game draws with, so songs separate "
+                                  "on the CPU while it runs.", wrap=True), spacer(), button("Remove", ["--remove"])))
         elif now:
             out.append(hbox(icon("emblem-ok-symbolic", "good-icon"), label("Separates on the GPU: %s." % now, wrap=True),
                             spacer(), button("Remove", ["--remove"])))
         elif self.nvidia:
             out.append(hbox(label("Separates on the CPU. The %s does a song in seconds, once it is set up." % self.nvidia,
                                   wrap=True), spacer(), button("Set Up GPU", [], True)))
+        elif vulkan:
+            out.append(hbox(label("Separates on the CPU. With %d GPUs (%s), it can use one the game doesn't draw with, "
+                                  "once it is set up." % (len(self.gpus), ", ".join(self.gpus)), wrap=True),
+                            spacer(), button("Set Up GPU", ["--vulkan"], True)))
         else:
             return out + [caption(captions.STEMS_NO_GPU)]
         failed = run and not run.running and run.status != 0 and not run.stopped
@@ -859,10 +873,12 @@ class App(Gtk.Window):
             more = [button("Download NVIDIA's Copies", ["--download"])] if run.status == gpu_module.NEEDS_DOWNLOAD else []
             out.append(hbox(icon("dialog-warning-symbolic", "warning-icon"),
                             label("That didn't work. What it said:", wrap=True), spacer(), *more))
-        if run and (run.running or failed):
+        # what it said: while it runs, when it failed, and after a setup for Vulkan, which says where the model goes
+        # with the game on each GPU
+        if run and (run.running or failed or (run.status == 0 and "--vulkan" in run.args and now)):
             out.append(self.gpu_output())
         if not now:
-            out.append(caption(captions.STEMS_GPU))
+            out.append(caption(captions.STEMS_GPU_VULKAN if vulkan else captions.STEMS_GPU))
         return out
 
     def gpu_output(self):

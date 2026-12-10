@@ -667,8 +667,9 @@ MAC_NOTES = ("Needs RS Re-ARMed 1.12.0 in Learn & Play, 1.13.0 on the Mac", "In 
 # Words that name a Mac, in Linux's
 LINUX_HELP = {
     "SongStems": "Takes the guitar or the bass out of the song you play, at a level of your own: a line of the volume "
-                 "mixer, with its own key. rs-stems separates each song on the CPU, or on an NVIDIA GPU once Set Up "
-                 "GPU in its settings has set that up (with CUDA and cuDNN from the distribution, or downloaded).",
+                 "mixer, with its own key. rs-stems separates each song on the CPU, or on a GPU once Set Up GPU in "
+                 "its settings has set that up: an NVIDIA GPU through CUDA, or a second AMD or Intel GPU through "
+                 "Vulkan.",
     "DiscordRichPresence": "Discord shows that you play RS Re-ARMed, and the song, its artist and the game mode while you "
                            "play one. Needs the Discord app running on this computer.",
     "ScreenShotScores": "Saves each score screen as a picture in Pictures/RS Re-ARMed.",
