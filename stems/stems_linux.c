@@ -657,9 +657,11 @@ static int vulkan_gpu(char *name, size_t namelen, char *why, size_t whylen) {
   int n = vulkan_gpus(gpus, why, whylen);
   if (n < 0) return 0;
   if (!g_game) {  // (not serving: gpu.sh's check, which compares the GPUs Vulkan has with the kernel's, by PCI address,
-                  // "?" for one whose driver doesn't give it)
+                  // "?" for one whose driver doesn't give it; not software, such as lavapipe, which has none and is
+                  // no GPU of the kernel's)
     char list[VK_MOST * 14 + 1] = "";
     for (int i = 0; i < n; i++) {
+      if (gpus[i].kind == 4) continue;
       size_t m = strlen(list);
       snprintf(list + m, sizeof list - m, " %s", *gpus[i].pci ? gpus[i].pci : "?");
     }

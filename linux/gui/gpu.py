@@ -45,7 +45,10 @@ def gpus(drm="/sys/class/drm"):
                 vendor = f.read().strip()
         except OSError:
             continue  # (a framebuffer of the firmware's, not a GPU)
-        found.setdefault(os.path.realpath(device), MAKERS.get(vendor, "GPU"))
+        device = os.path.realpath(device)
+        if os.path.basename(device).startswith("virtio"):  # (a virtual machine's GPU: its PCI device is the one above)
+            device = os.path.dirname(device)
+        found.setdefault(device, MAKERS.get(vendor, "GPU"))
     return list(found.values())
 
 

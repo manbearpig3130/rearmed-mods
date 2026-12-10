@@ -684,15 +684,21 @@ class TheGpu(unittest.TestCase):
     def test_the_helpers_gpu_sh_through_vulkan(self):
         """stems/gpu.sh itself, through Vulkan, with stand-ins for the download, the loader and the helper: kept where the
         model goes to a GPU with the game on one, and not set up where the only GPU is built into the processor; a GPU
-        the kernel has and Vulkan hasn't is named."""
+        the kernel has and Vulkan hasn't is named, with why where the Vulkan loader said its driver didn't load."""
         bin_ = os.path.join(self.stems, "bin")
         os.makedirs(bin_)
         wheel = os.path.join(self.stems, "webgpu.whl")
         with zipfile.ZipFile(wheel, "w") as z:
             z.writestr("onnxruntime_ep_webgpu/libonnxruntime_providers_webgpu.so", "plugin")
         # the helper: on the GPU the game doesn't draw with (it takes the one RS_STEMS_SPARE names), else, with no game,
-        # on the GPU; with the game on the only one, on the CPU. It says the GPUs Vulkan has (RS_STEMS_VK's).
+        # on the GPU; with the game on the only one, on the CPU; where Vulkan has none, on the CPU, for the reason
+        # RS_STEMS_NO_VK gives.
+        # It says the GPUs Vulkan has (RS_STEMS_VK's), and the Vulkan loader its errors (RS_STEMS_LOADER's), where
+        # VK_LOADER_DEBUG asks for them.
         helper = ('[ -n "$RS_STEMS_VK" ] && echo "rs-stems: Vulkan\'s GPUs: $RS_STEMS_VK" >&2\n'
+                  '[ "$VK_LOADER_DEBUG" = error ] && [ -n "$RS_STEMS_LOADER" ] && printf "%s\\n" "$RS_STEMS_LOADER" >&2\n'
+                  '[ -n "$RS_STEMS_NO_VK" ] && echo "model loaded in 1.0 s, on the CPU (not the GPU: $RS_STEMS_NO_VK)" &&'
+                  ' exit 0\n'
                   'case "$RS_STEMS_GAME_PCI" in\n'
                   '  "") echo "model loaded in 1.0 s, on the GPU: Test GPU" ;;\n'
                   '  "$RS_STEMS_SPARE") echo "model loaded in 1.0 s, on the CPU (it is the game\'s)" ;;\n'
@@ -732,6 +738,43 @@ class TheGpu(unittest.TestCase):
         self.assertNotIn("the NVIDIA GPU (0000:04:00.0)", said)
         self.assertNotIn("rs-stems: Vulkan's GPUs", said)
         self.assertIn("Done: Song Stems separates as above", said)
+        # the same, where the loader says that the AMD driver didn't load, as a library it needs is missing: that is
+        # said instead, with the update the system has (os-release). (The loader's words as VK_LOADER_DEBUG=error has
+        # them from loader 1.4.309 on, from a run with a driver made to miss its library; before them a driver of AMD's
+        # whose own file is gone, which is not the reason; after them Dawn's, in words of its own.)
+        loader = ("[Vulkan Loader] ERROR:          /usr/lib/amdvlk64.so: cannot open shared object file: No such file "
+                  "or directory\n"
+                  "[Vulkan Loader] ERROR | DRIVER: loader_icd_scan: Failed loading library associated with ICD JSON "
+                  "/usr/lib/amdvlk64.so. Ignoring this JSON\n"
+                  "[Vulkan Loader] ERROR:          libLLVM.so.23.1: cannot open shared object file: No such file or "
+                  "directory\n"
+                  "[Vulkan Loader] ERROR | DRIVER: loader_icd_scan: Failed loading library associated with ICD JSON "
+                  "libvulkan_radeon.so. Ignoring this JSON\n"
+                  "Warning: libLLVM.so.23.1: cannot open shared object file: No such file or directory\n"
+                  "Warning: loader_icd_scan: Failed loading library associated with ICD JSON libvulkan_radeon.so. "
+                  "Ignoring this JSON")
+        systems = {"arch": ("ID=arch\n", "That usually means the system was only partly updated: update all of it "
+                                         "(sudo pacman -Syu), then Set Up GPU again."),
+                   "bazzite": ('ID=bazzite\nID_LIKE="fedora"\nOSTREE_VERSION=\'45.20261125\'\n',
+                               "Update the system (rpm-ostree upgrade, then restart), then Set Up GPU again.")}
+        for system, (release, update) in systems.items():
+            with open(os.path.join(self.stems, "os-release"), "w") as f:
+                f.write(release)
+            shutil.rmtree(os.path.join(self.stems, "gpu"))
+            with unittest.mock.patch.dict(os.environ, {"PATH": path, "RS_STEMS_DRM": mixed,
+                                                       "RS_STEMS_SPARE": "0000:04:00.0", "RS_STEMS_VK": "0000:04:00.0",
+                                                       "RS_STEMS_LOADER": loader,
+                                                       "RS_STEMS_OS_RELEASE": os.path.join(self.stems, "os-release")}):
+                os.environ.pop("VK_LOADER_DEBUG", None)
+                run = self.run_it(["--vulkan"])
+            said = run.output.text()
+            self.assertEqual(run.status, 0, said)
+            self.assertIn("Vulkan doesn't list the AMD GPU (0000:03:00.0): its driver, libvulkan_radeon.so, is "
+                          "installed but can't load, as libLLVM.so.23.1 is missing. " + update, said)
+            self.assertNotIn("so Song Stems can't separate there", said)
+            self.assertNotIn("Vulkan Loader", said)
+            self.assertNotIn("amdvlk", said)
+            self.assertEqual(said.count("libvulkan_radeon.so"), 1, said)
         # the only GPU, built in: it takes the model without the game, but not with it, so gpu/ goes again
         shutil.rmtree(os.path.join(self.stems, "gpu"))
         shutil.rmtree(os.path.join(self.stems, "drm"))
@@ -744,6 +787,79 @@ class TheGpu(unittest.TestCase):
         self.assertIn("Not set up: the GPU takes the model, but it is built into the processor", said)
         self.assertFalse(gpu.set_up(self.stems))
         self.assertFalse(os.path.exists(os.path.join(self.stems, "gpu")))
+        # the only GPU an AMD card whose driver didn't load, where Vulkan doesn't start or has only lavapipe: the
+        # loader's reason is why. In the words of loader 1.4.309 on (another error than a missing library: said as it
+        # is), of loaders before 1.3.211 (whose 32-bit drivers are no news), and none at all (then the drivers are
+        # missing, or don't load)
+        shutil.rmtree(os.path.join(self.stems, "drm"))
+        amd = self.drm(("card0", "0000:03:00.0", "0x1002"))
+        with open(os.path.join(self.stems, "os-release"), "w") as f:
+            f.write("ID=arch\n")
+        start, lavapipe = "Vulkan doesn't start", "Vulkan has no GPU, only llvmpipe (LLVM 23.1.5, 256 bits)"
+        missing = ("[Vulkan Loader] ERROR:          libLLVM.so.23.1: cannot open shared object file: No such file or "
+                   "directory\n"
+                   "[Vulkan Loader] ERROR | DRIVER: loader_icd_scan: Failed loading library associated with ICD JSON "
+                   "libvulkan_radeon.so. Ignoring this JSON")
+        is_missing = ("Vulkan doesn't list the AMD GPU (0000:03:00.0): its driver, libvulkan_radeon.so, is installed "
+                      "but can't load, as libLLVM.so.23.1 is missing.")
+        no_driver = ("Vulkan has no driver for the GPU: install your distribution's Mesa Vulkan drivers (on Arch, "
+                     "vulkan-radeon or vulkan-intel), then Set Up GPU again.")
+        cases = ((start,
+                  "[Vulkan Loader] ERROR:          /usr/lib/libvulkan_radeon.so: undefined symbol: vk_test\n"
+                  "[Vulkan Loader] ERROR | DRIVER: loader_icd_scan: Failed loading library associated with ICD JSON "
+                  "/usr/lib/libvulkan_radeon.so. Ignoring this JSON\n"
+                  "[Vulkan Loader] ERROR | DRIVER: vkCreateInstance: Found no drivers!",
+                  "Vulkan doesn't list the AMD GPU (0000:03:00.0): its driver, libvulkan_radeon.so, didn't load "
+                  "(/usr/lib/libvulkan_radeon.so: undefined symbol: vk_test). Update the whole system (sudo pacman "
+                  "-Syu), or install the driver again, then Set Up GPU again."),
+                 (start,
+                  "ERROR:             libLLVM-15.so.1: cannot open shared object file: No such file or directory\n"
+                  "ERROR | DRIVER:   loader_icd_scan: Failed to add ICD JSON "
+                  "/usr/lib/x86_64-linux-gnu/libvulkan_radeon.so.  Skipping ICD JSON.\n"
+                  "ERROR | DRIVER:   loader_icd_scan: Failed to add ICD JSON "
+                  "/usr/lib/i386-linux-gnu/libvulkan_radeon.so.  Skipping ICD JSON.\n"
+                  "ERROR | DRIVER:   vkCreateInstance: Found no drivers!",
+                  "Vulkan doesn't list the AMD GPU (0000:03:00.0): its driver, libvulkan_radeon.so, is installed but "
+                  "can't load, as libLLVM-15.so.1 is missing."),
+                 (start, "",
+                  "Vulkan doesn't start: its driver for the GPU is missing or doesn't load. Install your "
+                  "distribution's Mesa Vulkan drivers (on Arch, vulkan-radeon or vulkan-intel), or, where they are "
+                  "installed, update the whole system (sudo pacman -Syu), then Set Up GPU again."),
+                 (lavapipe, missing, is_missing),
+                 (lavapipe, "", no_driver),
+                 # (a loader before 1.3.211 names the 32-bit driver, whose reason it keeps to itself: no news, so the
+                 # driver is as good as missing)
+                 (lavapipe,
+                  "ERROR | DRIVER:   loader_icd_scan: Failed to add ICD JSON "
+                  "/usr/lib/i386-linux-gnu/libvulkan_radeon.so.  Skipping ICD JSON.",
+                  no_driver))
+        for no_vk, loader, why in cases:
+            with unittest.mock.patch.dict(os.environ, {"PATH": path, "RS_STEMS_DRM": amd, "RS_STEMS_SPARE": "",
+                                                       "RS_STEMS_VK": "", "RS_STEMS_NO_VK": no_vk,
+                                                       "RS_STEMS_LOADER": loader,
+                                                       "RS_STEMS_OS_RELEASE": os.path.join(self.stems, "os-release")}):
+                os.environ.pop("VK_LOADER_DEBUG", None)
+                run = self.run_it(["--vulkan"])
+            said = run.output.text()
+            self.assertEqual(run.status, 1, said)
+            self.assertIn(why, said)
+            self.assertEqual(why == no_driver, no_driver in said, said)
+            self.assertNotIn("ERROR", said)
+            self.assertNotIn("i386", said)
+            self.assertFalse(os.path.exists(os.path.join(self.stems, "gpu")))
+        # an AMD card Vulkan lists, beside a server's display (ASPEED's) and a virtual machine's GPU, which Vulkan
+        # lists by the PCI device its virtio device is on: neither is named as one Vulkan doesn't list
+        shutil.rmtree(os.path.join(self.stems, "drm"))
+        others = self.drm(("card0", "0000:03:00.0", "0x1002"), ("card1", "0000:05:00.0", "0x1a03"),
+                          ("card2", "0000:00:02.0/virtio0", "0x1af4"))
+        with unittest.mock.patch.dict(os.environ, {"PATH": path, "RS_STEMS_DRM": others,
+                                                   "RS_STEMS_SPARE": "0000:03:00.0",
+                                                   "RS_STEMS_VK": "0000:03:00.0 0000:00:02.0"}):
+            run = self.run_it(["--vulkan"])
+        said = run.output.text()
+        self.assertEqual(run.status, 0, said)
+        self.assertIn("GPUs: AMD (0000:03:00.0), A GPU (0000:05:00.0), A GPU (0000:00:02.0)", said)
+        self.assertNotIn("Vulkan doesn't list", said)
 
     def test_the_helpers_gpu_sh_with_an_nvidia_driver_too_old_for_cuda(self):
         """An NVIDIA driver whose nvidia-smi gives the card's name but not its compute capability: told so, and not

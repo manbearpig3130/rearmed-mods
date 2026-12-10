@@ -206,7 +206,9 @@ says where it went each time, and keeps `gpu/` where any of them was a GPU. Wher
 without the game, that GPU is built into the processor and the game's: it says so, removes `gpu/` again, and names
 `RS_STEMS_GPU=shared`. A GPU the kernel has but Vulkan doesn't list it names, with what Vulkan needs for it: the GPU's
 Vulkan driver, and for an older card of AMD's (GCN 1 or 2, such as an R9 390) the `amdgpu` kernel driver, as `radeon`
-has no Vulkan. Stopped while the model loads, it puts the setup before it back. The settings app offers
+has no Vulkan. Where the driver is there but didn't load, it says why, as Vulkan's loader gave it
+(`VK_LOADER_DEBUG=error` for the helper's check): beside an R9 390, Mesa's driver needed a `libLLVM.so.23.1` that the
+system hadn't got. Stopped while the model loads, it puts the setup before it back. The settings app offers
 **Set Up GPU** for Vulkan where the system has a GPU and none of NVIDIA's (`linux/gui/gpu.py` lists them in
 `/sys/class/drm`, as `gpu.sh` does), and shows what `gpu.sh` said after it.
 

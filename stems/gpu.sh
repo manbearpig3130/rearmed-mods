@@ -154,17 +154,48 @@ drop() {  # (the old one too: it is the new one that was asked for)
 }
 
 ldc=$(command -v ldconfig || echo /sbin/ldconfig)
+osr=${RS_STEMS_OS_RELEASE:-/etc/os-release}  # what the system is (RS_STEMS_OS_RELEASE: another os-release, for tests)
 sys_lib() { "$ldc" -p 2>/dev/null | awk -v l="$1" '$1 == l && /x86-64/ { print $NF; exit }'; }
 
 # warm [PCI...]: the model loaded and a segment run, as the helper does (with the game drawing on the GPU at that
-# PCI address, where one is given): 0 where it was on the GPU, else 1; what it said in $said, where in $where, and
-# the PCI addresses of the GPUs Vulkan has in $vulkan_has, where it said them
+# PCI address, where one is given): 0 where it was on the GPU, else 1; what it said in $said, where in $where, the
+# PCI addresses of the GPUs Vulkan has in $vulkan_has, where it said them, and in $vulkan_failed the Vulkan drivers
+# that didn't load, each a line "library|library it needs and hasn't got|why", where the loader said why just before
 vulkan_has=""
+vulkan_failed=""
 warm() {
-  said=$(RS_STEMS_HOME="$home" RS_STEMS_GAME_PCI="${1:-}" "$home/rs-stems" warm 2>&1)
+  said=$(VK_LOADER_DEBUG=${VK_LOADER_DEBUG:+$VK_LOADER_DEBUG,}error RS_STEMS_HOME="$home" \
+    RS_STEMS_GAME_PCI="${1:-}" "$home/rs-stems" warm 2>&1)
   vk=$(echo "$said" | sed -n "s/^rs-stems: Vulkan's GPUs://p" | tail -1)
   [ -n "$vk" ] && vulkan_has=$vk
-  said=$(echo "$said" | grep -v "^rs-stems: Vulkan's GPUs:")
+  # the loader's errors (VK_LOADER_DEBUG=error): of a driver that doesn't load, the system's words (dlerror) and then
+  # "loader_icd_scan: Failed loading library associated with ICD JSON <library>. Ignoring this JSON" ("Failed to add
+  # ICD JSON <library>.  Skipping ICD JSON." before loader 1.3.211), each after "[Vulkan Loader] ERROR...: " from loader
+  # 1.4.309 on, "ERROR...: " before it, or "ERROR: [Loader Message] Code 0 : " through a program's report of them; once
+  # a driver (Dawn says it again, in words of its own). A 32-bit driver, which a 64-bit program never loads and loaders
+  # before 1.3.211 name too, is no news.
+  failed=$(echo "$said" | awk '
+    /(Failed loading library associated with|Failed to add) ICD JSON / {
+      lib = $0
+      sub(/^.*(Failed loading library associated with|Failed to add) ICD JSON /, "", lib)
+      sub(/\. +(Ignoring this|Skipping ICD) JSON.*$/, "", lib)
+      why = prev
+      prev = ""
+      if (lib ~ /i386-linux-gnu|\/lib32\//) next
+      sub(/^.*\[Loader Message\] Code -?[0-9]+ : /, "", why)
+      sub(/^(\[Vulkan Loader\] )?ERROR[A-Z| ]*: */, "", why)
+      need = ""
+      if (match(why, /[^ :]+: cannot open shared object file/)) {
+        need = substr(why, RSTART, RLENGTH)
+        sub(/:.*$/, "", need)
+      }
+      if (!(lib in whys) || whys[lib] == "") { whys[lib] = why; needs[lib] = need }
+      next
+    }
+    { prev = $0 ~ /^(\[Vulkan Loader\] )?ERROR|\[Loader Message\]/ ? $0 : "" }
+    END { for (lib in whys) print lib "|" needs[lib] "|" whys[lib] }' | sort)
+  [ -n "$failed" ] && vulkan_failed=$failed
+  said=$(echo "$said" | grep -v -E -e "^rs-stems: Vulkan's GPUs:" -e "^(\[Vulkan Loader\] )?ERROR( \| [A-Z]+)*: ")
   where=$(echo "$said" | sed -n 's/^model loaded in [0-9.]* s, //p')
   case $where in "on the GPU"*) return 0 ;; esac
   return 1
@@ -197,12 +228,51 @@ case $smi in
     # tests)
     drm=${RS_STEMS_DRM:-/sys/class/drm}
     maker() { case $1 in 0x1002) echo AMD ;; 0x8086) echo Intel ;; 0x10de) echo NVIDIA ;; *) echo "A GPU" ;; esac; }
+    # the whole system updated, as the distribution has it: one of packages may be updated in part (partly=1); one
+    # updated as a whole image, such as Fedora's atomic editions and Bazzite (rpm-ostree, then a restart) or SteamOS
+    # (its settings), is not
+    partly=1 update=""
+    if grep -qs '^OSTREE_VERSION=' "$osr"; then partly=0 update=" (rpm-ostree upgrade, then restart)"
+    elif grep -qsE '^ID=.*steamos' "$osr"; then partly=0
+    elif grep -qsE '^(ID|ID_LIKE)=.*arch' "$osr"; then update=" (sudo pacman -Syu)"
+    elif grep -qsE '^(ID|ID_LIKE)=.*(debian|ubuntu)' "$osr"; then
+      update=" (sudo apt update, then sudo apt full-upgrade)"
+    elif grep -qsE '^(ID|ID_LIKE)=.*(fedora|rhel)' "$osr"; then update=" (sudo dnf upgrade --refresh)"
+    fi
+    # why_not ADDRESS/VENDOR: why Vulkan doesn't list that GPU, where the loader said its driver (Mesa's, AMD's own or
+    # NVK) didn't load; 1 where it said nothing of one. Of the maker's drivers that didn't load, one that misses another
+    # library is the reason, before one that didn't load otherwise; one whose own file is missing is not (what is left
+    # of a driver removed)
+    why_not() {  # (its variables wn_*: sh has no others of a function's own)
+      case ${1#*/} in 0x1002) wn_drv='radeon|amdvlk' ;; 0x8086) wn_drv='intel' ;; 0x10de) wn_drv='nouveau' ;;
+        *) return 1 ;; esac
+      wn_line=$(echo "$vulkan_failed" | grep -E "^[^|]*($wn_drv)[^|]*\|" | awk -F'|' '{
+          lib = $1; need = $2; sub(/^.*\//, "", lib); sub(/^.*\//, "", need)
+          rank = need == "" ? 1 : 0
+          if (need != lib) print rank "|" $0 }' | sort | head -1)
+      [ -n "$wn_line" ] || return 1
+      wn_line=${wn_line#*|}
+      wn_lib=${wn_line%%|*} wn_need=${wn_line#*|} wn_why=${wn_need#*|} wn_need=${wn_need%%|*}
+      wn_what="  Vulkan doesn't list the $(maker "${1#*/}") GPU (${1%/*}): its driver, ${wn_lib##*/},"
+      if [ -z "$wn_need" ]; then
+        echo "$wn_what didn't load${wn_why:+ ($wn_why)}. Update the whole system$update, or install the driver" \
+          "again, then $say_again."
+      elif [ "$partly" = 1 ]; then
+        echo "$wn_what is installed but can't load, as ${wn_need##*/} is missing. That usually means the system" \
+          "was only partly updated: update all of it$update, then $say_again."
+      else
+        echo "$wn_what is installed but can't load, as ${wn_need##*/} is missing. Update the system$update, then" \
+          "$say_again."
+      fi
+    }
     gpus=""
     devs=""  # each as address/vendor
     count=0
     for c in "$drm"/card[0-9] "$drm"/card[0-9][0-9]; do
       [ -e "$c/device/vendor" ] || continue
-      dev=$(basename "$(readlink -f "$c/device")")
+      dev=$(readlink -f "$c/device")
+      case ${dev##*/} in virtio*) dev=${dev%/*} ;; esac  # (a virtual machine's GPU: its PCI device is the one above)
+      dev=${dev##*/}
       case " $devs " in *" $dev/"*) continue ;; esac
       vendor=$(cat "$c/device/vendor")
       gpus="$gpus${gpus:+, }$(maker "$vendor") ($dev)"
@@ -218,11 +288,11 @@ case $smi in
       echo
       echo "Song Stems on the GPU needs Vulkan, which the system hasn't got (libvulkan.so.1). Install it from your"
       echo "distribution, with your GPU's driver for it, then $say_again:"
-      if grep -qsE '^(ID|ID_LIKE)=.*arch' /etc/os-release; then
+      if grep -qsE '^(ID|ID_LIKE)=.*arch' "$osr"; then
         echo "  sudo pacman -S vulkan-icd-loader vulkan-radeon     (AMD; vulkan-intel for Intel)"
-      elif grep -qsE '^(ID|ID_LIKE)=.*(debian|ubuntu)' /etc/os-release; then
+      elif grep -qsE '^(ID|ID_LIKE)=.*(debian|ubuntu)' "$osr"; then
         echo "  sudo apt install libvulkan1 mesa-vulkan-drivers"
-      elif grep -qsE '^(ID|ID_LIKE)=.*(fedora|rhel)' /etc/os-release; then
+      elif grep -qsE '^(ID|ID_LIKE)=.*(fedora|rhel)' "$osr"; then
         echo "  sudo dnf install vulkan-loader mesa-vulkan-drivers"
       else
         echo "  the Vulkan loader (libvulkan.so.1) and Mesa's Vulkan drivers"
@@ -249,13 +319,16 @@ case $smi in
       if warm "${d%/*}"; then ok=1; fi
       echo "  the game on $(maker "${d#*/}") (${d%/*}): ${where:-$said}"
     done
-    # a GPU the kernel has and Vulkan hasn't (where Vulkan gives every GPU's address): nothing separates there
+    # a GPU the kernel has and Vulkan hasn't (where Vulkan gives every GPU's address): nothing separates there. Only
+    # AMD's, Intel's and NVIDIA's: another's (a server's display, a virtual machine's) has no driver to name
     case " $vulkan_has " in *" ? "* | "  ") ;; *)
       for d in $devs; do
+        case ${d#*/} in 0x1002 | 0x8086 | 0x10de) ;; *) continue ;; esac
         case " $vulkan_has " in *" ${d%/*} "*) continue ;; esac
-        echo "  Vulkan doesn't list the $(maker "${d#*/}") GPU (${d%/*}), so Song Stems can't separate there. It" \
-          "needs its Vulkan driver (Mesa's for AMD and Intel: on Arch vulkan-radeon or vulkan-intel), and an older" \
-          "AMD card (GCN 1 or 2, such as an R9 390) the amdgpu kernel driver, which lspci -k names."
+        why_not "$d" ||
+          echo "  Vulkan doesn't list the $(maker "${d#*/}") GPU (${d%/*}), so Song Stems can't separate there. It" \
+            "needs its Vulkan driver (Mesa's for AMD and Intel: on Arch vulkan-radeon or vulkan-intel), and an older" \
+            "AMD card (GCN 1 or 2, such as an R9 390) the amdgpu kernel driver, which lspci -k names."
       done ;;
     esac
     if [ "$ok" = 1 ]; then
@@ -277,9 +350,20 @@ case $smi in
     echo "The GPU didn't take the model, so gpu/ is removed again and Song Stems separates on the CPU:" >&2
     echo "$said" >&2
     case $said in
-      *"Vulkan has no GPU"*)
-        echo "Vulkan has no driver for the GPU: install your distribution's Mesa Vulkan drivers (on Arch," \
-          "vulkan-radeon or vulkan-intel), then $say_again." >&2 ;;
+      *"Vulkan has no GPU"* | *"Vulkan doesn't start"*)
+        told=0
+        for d in $devs; do why_not "$d" >&2 && told=1; done
+        if [ "$told" = 0 ]; then
+          case $said in
+            *"Vulkan has no GPU"*)
+              echo "Vulkan has no driver for the GPU: install your distribution's Mesa Vulkan drivers (on Arch," \
+                "vulkan-radeon or vulkan-intel), then $say_again." >&2 ;;
+            *)
+              echo "Vulkan doesn't start: its driver for the GPU is missing or doesn't load. Install your" \
+                "distribution's Mesa Vulkan drivers (on Arch, vulkan-radeon or vulkan-intel), or, where they are" \
+                "installed, update the whole system$update, then $say_again." >&2 ;;
+          esac
+        fi ;;
     esac
     exit 1 ;;
 esac
@@ -338,7 +422,7 @@ if [ "$download" = 0 ]; then
     show_set "$best"
     echo
     echo "Either install them from your distribution, then $say_again:"
-    if grep -qsE '^(ID|ID_LIKE)=.*arch' /etc/os-release; then
+    if grep -qsE '^(ID|ID_LIKE)=.*arch' "$osr"; then
       echo "  sudo pacman -S cuda cudnn"
     else
       echo "  CUDA $best and cuDNN 9 for CUDA $best, from NVIDIA's repository for your distribution:"
