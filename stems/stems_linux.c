@@ -1,13 +1,15 @@
-// rs-stems on Linux (stems_platform.h): htdemucs_6s's network in ONNX Runtime on the CPU, or on an NVIDIA GPU where
-// ONNX Runtime's GPU package is in gpu/ (the model exported by stems/convert/export_onnx.py, libonnxruntime.so.1 beside
-// the helper), the cache in Opus (libopus.so.0, the system's, looked for when the cache is first written or read:
-// without it songs are separated each time), the helper's threads at the scheduler's idle priority, and no network: a
-// seccomp filter refuses every socket that isn't local, in the place of the Mac's libnetguard.dylib, which the game
-// hands the helper there.
+// rs-stems on Linux (stems_platform.h): htdemucs_6s's network in ONNX Runtime on the CPU, or on a GPU where gpu/ has
+// what it takes (for an NVIDIA GPU, ONNX Runtime's GPU package; for another, its WebGPU plugin, through Vulkan) (the
+// model exported by stems/convert/export_onnx.py, libonnxruntime.so.1 beside the helper), the cache in Opus
+// (libopus.so.0, the system's, looked for when the cache is first written or read: without it songs are separated each
+// time), the helper's threads at the scheduler's idle priority, and no network: a seccomp filter refuses every socket
+// that isn't local, in the place of the Mac's libnetguard.dylib, which the game hands the helper there.
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
 #include <linux/audit.h>
 #include <linux/filter.h>
 #include <linux/seccomp.h>
@@ -22,7 +24,9 @@
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/sysmacros.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -339,7 +343,8 @@ static int threads(void) {
 // The network on an NVIDIA GPU, through CUDA: where ONNX Runtime's GPU package is in gpu/ beside the helper (its
 // libonnxruntime.so.1, libonnxruntime_providers_shared.so and libonnxruntime_providers_cuda.so, the same version as the
 // helper's own, for CUDA 12 or 13), with the CUDA and cuDNN 9 it asks for: NVIDIA's libraries in gpu/nvidia/, else the
-// system's. They're too large to carry. Else, or with RS_STEMS_GPU=0, or when the GPU won't take the model, the CPU.
+// system's. They're too large to carry. On another GPU (AMD's, Intel's), through Vulkan: where ONNX Runtime's WebGPU
+// plugin is in gpu/ instead (webgpu_open). Else, or with RS_STEMS_GPU=0, or when the GPU won't take the model, the CPU.
 // The Mac keeps the model off the GPU, which the game draws with; a GPU of its own (a desktop's card) has room enough
 // beside Rocksmith, and the CPU of a machine that has one is the game's.
 static char g_device[700] = "the CPU";
@@ -398,7 +403,356 @@ static const OrtApi *ort_open(const char *dir, char *why, size_t whylen) {
   return api;
 }
 
-// The session, on the GPU (gpu) or the CPU. 0, or -1 with err.
+// --- On another GPU, through Vulkan ---
+// ONNX Runtime's WebGPU plugin (libonnxruntime_providers_webgpu.so, from its package on PyPI: gpu.sh) in gpu/, with
+// the helper's own ONNX Runtime: Dawn, in the plugin, runs the network on a GPU through the system's Vulkan
+// (libvulkan.so.1 and the GPU's driver for it). Not on the GPU the game draws with: the network's work reaches the GPU
+// in pieces that each take tens of milliseconds there, and the game's frames wait behind them (on a Ryzen 5 4650GE's
+// graphics, the main menu's 60 frames a second went to 5 while a song separated, and to 17 with the work handed over a
+// piece at a time; with the song on its CPU, 59). So a GPU of its own: a second card, or the GPU built into the
+// processor where the game draws on a card; else the CPU. RS_STEMS_GPU=shared takes the game's all the same.
+// Where Vulkan has no GPU but a software one (llvmpipe), Dawn would take that, which separates 13 times slower than the
+// CPU: only a GPU is taken. Dawn takes the GPU by its place in its own list (the plugin's adapterIndex: dawn_index),
+// and after the first segment the kernel's count of the helper's work on each GPU says it went to the one meant.
+#define WEBGPU_LIB "libonnxruntime_providers_webgpu.so"
+#define WEBGPU_EP "WebGpuExecutionProvider"
+#define VK_MOST 16   // GPUs looked at
+#define GAME_MOST 8  // GPUs of the game's
+static const OrtEpDevice *g_webgpu;  // the plugin's device, once it is registered
+static char g_adapter[12];           // the GPU's place in Dawn's list, for the plugin
+static char g_vk_pci[16];            // and its PCI address, where its driver gives it
+
+// Vulkan's own, only as much of it as is asked here (its header isn't needed to build)
+typedef struct {
+  int type;
+  const void *next;
+  const char *app;
+  uint32_t app_version;
+  const char *engine;
+  uint32_t engine_version, api;
+} vk_app_info;
+typedef struct {
+  int type;
+  const void *next;
+  uint32_t flags;
+  const vk_app_info *app;
+  uint32_t layers;
+  const char *const *layer_names;
+  uint32_t extensions;
+  const char *const *extension_names;
+} vk_instance_info;
+typedef struct {
+  uint32_t api, driver, vendor, device;
+  int kind;  // other, integrated, discrete, virtual, CPU
+  char name[256];
+  uint64_t rest[128];  // the rest (824 bytes in all, in Vulkan 1.4)
+} vk_properties;
+typedef struct {
+  int type;  // (VkPhysicalDeviceProperties2)
+  void *next;
+  vk_properties p;
+} vk_properties2;
+typedef struct {
+  int type;  // (VkPhysicalDevicePCIBusInfoPropertiesEXT)
+  void *next;
+  uint32_t domain, bus, device, function;
+} vk_pci_bus;
+typedef struct {
+  char name[256];
+  uint32_t version;
+} vk_extension;
+typedef void (*vk_fn)(void);
+
+typedef struct {
+  int kind;  // as Vulkan has it: 0 another, 1 built into the processor, 2 a card, 3 a virtual machine's, 4 software
+  char name[256];
+  char pci[16];  // its PCI address as sysfs writes it (0000:03:00.0), where its driver gives it; else ""
+} vk_gpu;
+
+// The device has that extension
+static int vk_has(int (*list)(void *, const char *, uint32_t *, vk_extension *), void *device, const char *name) {
+  uint32_t n = 0;
+  if (list(device, NULL, &n, NULL) < 0 || !n) return 0;
+  vk_extension *e = calloc(n, sizeof *e);
+  int has = 0;
+  if (e && list(device, NULL, &n, e) >= 0)
+    for (uint32_t i = 0; i < n && !has; i++) has = !strncmp(e[i].name, name, sizeof e[i].name);
+  free(e);
+  return has;
+}
+
+// The GPUs Vulkan has, in its order: how many (VK_MOST at most), or -1 with why. Dawn's instance, made later in this
+// process, has to see them in the same order: Mesa's device-select layer, which would put one first by what the
+// instance's surface extensions find of the desktop (or by DRI_PRIME), is turned off for both.
+static int vulkan_gpus(vk_gpu *gpus, char *why, size_t whylen) {
+  setenv("NODEVICE_SELECT", "1", 1);
+  void *h = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);  // left open: Dawn opens it again
+  if (!h) {
+    snprintf(why, whylen, "no Vulkan on the system (libvulkan.so.1)");
+    return -1;
+  }
+  vk_fn (*proc)(void *, const char *) = (vk_fn(*)(void *, const char *))dlsym(h, "vkGetInstanceProcAddr");
+  int (*create_instance)(const vk_instance_info *, const void *, void **) =
+      proc ? (int (*)(const vk_instance_info *, const void *, void **))proc(NULL, "vkCreateInstance") : NULL;
+  vk_app_info app = {0, NULL, "rs-stems", 1, NULL, 0, (1u << 22) | (1u << 12)};  // (VkApplicationInfo, Vulkan 1.1)
+  vk_instance_info info = {1, NULL, 0, &app, 0, NULL, 0, NULL};                  // (VkInstanceCreateInfo)
+  void *instance = NULL;
+  if (!create_instance || create_instance(&info, NULL, &instance) || !instance) {
+    snprintf(why, whylen, "Vulkan doesn't start");
+    return -1;
+  }
+  void (*destroy)(void *, const void *) = (void (*)(void *, const void *))proc(instance, "vkDestroyInstance");
+  int (*enumerate)(void *, uint32_t *, void **) =
+      (int (*)(void *, uint32_t *, void **))proc(instance, "vkEnumeratePhysicalDevices");
+  void (*properties)(void *, vk_properties *) =
+      (void (*)(void *, vk_properties *))proc(instance, "vkGetPhysicalDeviceProperties");
+  void (*properties2)(void *, vk_properties2 *) =
+      (void (*)(void *, vk_properties2 *))proc(instance, "vkGetPhysicalDeviceProperties2");
+  int (*extensions)(void *, const char *, uint32_t *, vk_extension *) =
+      (int (*)(void *, const char *, uint32_t *, vk_extension *))proc(instance, "vkEnumerateDeviceExtensionProperties");
+  void *devices[VK_MOST];
+  uint32_t n = VK_MOST;
+  if (!enumerate || !properties || enumerate(instance, &n, devices) < 0) n = 0;
+  for (uint32_t i = 0; i < n; i++) {
+    vk_properties p;
+    memset(&p, 0, sizeof p);
+    properties(devices[i], &p);
+    gpus[i].kind = p.kind >= 0 && p.kind <= 4 ? p.kind : 0;
+    snprintf(gpus[i].name, sizeof gpus[i].name, "%.*s", (int)sizeof p.name, p.name);
+    gpus[i].pci[0] = 0;
+    if (properties2 && extensions && vk_has(extensions, devices[i], "VK_EXT_pci_bus_info")) {
+      vk_pci_bus bus = {1000212000, NULL, 0, 0, 0, 0};
+      vk_properties2 p2 = {1000059001, &bus, {0}};
+      properties2(devices[i], &p2);
+      snprintf(gpus[i].pci, sizeof gpus[i].pci, "%04x:%02x:%02x.%x", bus.domain & 0xffff, bus.bus & 0xff,
+               bus.device & 0x1f, bus.function & 7);
+    }
+  }
+  if (destroy) destroy(instance, NULL);
+  return (int)n;
+}
+
+// How much work a GPU's device file has done, as the kernel counts it in its fdinfo (its engines' time, or Intel xe's
+// cycles): the sum, 0 for none, -1 where the kernel doesn't count it
+static long long gpu_work(const char *fdinfo) {
+  FILE *f = fopen(fdinfo, "r");
+  if (!f) return -1;
+  char line[256];
+  long long sum = 0;
+  int counted = 0, amdgpu = 0;
+  while (fgets(line, sizeof line, f))
+    if ((!strncmp(line, "drm-engine-", 11) && strncmp(line, "drm-engine-capacity-", 20)) ||
+        !strncmp(line, "drm-cycles-", 11)) {
+      const char *v = strchr(line, ':');
+      if (v) sum += strtoll(v + 1, NULL, 10), counted = 1;
+    } else if (!strncmp(line, "drm-driver:", 11) && strstr(line + 11, "amdgpu"))
+      amdgpu = 1;  // which lists only the engines that have done work: none listed, none done
+  fclose(f);
+  return counted ? sum : amdgpu ? 0 : -1;
+}
+
+// The PCI address of a GPU's device file (by its device number): a DRM node's, from sysfs; one of NVIDIA's
+// (/dev/nvidiaN), by its number in the driver's list of GPUs. 1, or 0 where it isn't a GPU's of either kind.
+static int gpu_pci(dev_t rdev, char *pci, size_t len) {
+  char path[300], real[PATH_MAX];
+  if (major(rdev) == 226) {
+    snprintf(path, sizeof path, "/sys/dev/char/%u:%u/device", major(rdev), minor(rdev));
+    if (!realpath(path, real)) return 0;
+    char *t = strrchr(real, '/');
+    if (t && !strncmp(t, "/virtio", 7)) *t = 0;  // (a virtual machine's GPU: the PCI device is the one above)
+    const char *b = strrchr(real, '/');
+    b = b ? b + 1 : real;
+    if (!strchr(b, ':') || !strchr(b, '.') || strlen(b) >= len) return 0;  // (a PCI device's name)
+    snprintf(pci, len, "%s", b);
+    return 1;
+  }
+  if (major(rdev) != 195 || minor(rdev) >= 254) return 0;  // (254 and 255: nvidia-modeset, nvidiactl)
+  int found = 0;
+  DIR *d = opendir("/proc/driver/nvidia/gpus");
+  for (struct dirent *de; d && !found && (de = readdir(d));) {
+    if (de->d_name[0] == '.' || strlen(de->d_name) >= len) continue;
+    snprintf(path, sizeof path, "/proc/driver/nvidia/gpus/%s/information", de->d_name);
+    FILE *f = fopen(path, "r");
+    char line[256];
+    while (f && !found && fgets(line, sizeof line, f))
+      if (!strncmp(line, "Device Minor:", 13) && (unsigned)atoi(line + 13) == minor(rdev)) {
+        snprintf(pci, len, "%s", de->d_name);
+        found = 1;
+      }
+    if (f) fclose(f);
+  }
+  if (d) closedir(d);
+  return found;
+}
+
+// The GPUs a process draws with: each GPU whose device file it holds and has done work through (or, where the kernel
+// doesn't count that, holds at all), by PCI address. How many (GAME_MOST at most), or -1 where its files can't be read.
+static int gpus_of(pid_t pid, char pci[][16]) {
+  char dir[64];
+  snprintf(dir, sizeof dir, "/proc/%d/fd", (int)pid);
+  DIR *d = opendir(dir);
+  if (!d) return -1;
+  int n = 0;
+  for (struct dirent *de; (de = readdir(d)) && n < GAME_MOST;) {
+    char path[128], info[128], p[16];
+    struct stat st;
+    if (de->d_name[0] == '.') continue;
+    snprintf(path, sizeof path, "%s/%s", dir, de->d_name);
+    if (stat(path, &st) || !S_ISCHR(st.st_mode) || (major(st.st_rdev) != 226 && major(st.st_rdev) != 195)) continue;
+    snprintf(info, sizeof info, "/proc/%d/fdinfo/%s", (int)pid, de->d_name);
+    if (major(st.st_rdev) == 226 && !gpu_work(info)) continue;  // opened, not drawn with (a library looking)
+    if (!gpu_pci(st.st_rdev, p, sizeof p)) continue;
+    int seen = 0;
+    for (int i = 0; i < n && !seen; i++) seen = !strcmp(pci[i], p);
+    if (!seen) snprintf(pci[n++], 16, "%s", p);
+  }
+  closedir(d);
+  return n;
+}
+
+// The GPU the helper's own work went to, as the kernel counts it: the PCI address of its device file that has done the
+// most. 0 where none is counted (NVIDIA's driver, which counts nothing there).
+static int own_gpu(char *pci, size_t len) {
+  DIR *d = opendir("/proc/self/fd");
+  long long most = 0;
+  int found = 0;
+  for (struct dirent *de; d && (de = readdir(d));) {
+    char path[128], info[128], p[16];
+    struct stat st;
+    if (de->d_name[0] == '.') continue;
+    snprintf(path, sizeof path, "/proc/self/fd/%s", de->d_name);
+    if (stat(path, &st) || !S_ISCHR(st.st_mode) || major(st.st_rdev) != 226) continue;
+    snprintf(info, sizeof info, "/proc/self/fdinfo/%s", de->d_name);
+    long long w = gpu_work(info);
+    if (w > most && gpu_pci(st.st_rdev, p, sizeof p)) {
+      most = w;
+      snprintf(pci, len, "%s", p);
+      found = 1;
+    }
+  }
+  if (d) closedir(d);
+  return found;
+}
+
+// Its place in Dawn's list of adapters, which the plugin's adapterIndex counts in: Vulkan's order, sorted (keeping
+// that order where they're alike) by kind, cards and virtual machines' first, then built-in GPUs, then software, then
+// the rest (Dawn's SortAdapters, for high performance)
+static int dawn_index(const vk_gpu *gpus, int n, int which) {
+  static const int order[5] = {3, 1, 0, 0, 2};  // by Vulkan's kind
+  int r = order[gpus[which].kind], k = 0;
+  for (int i = 0; i < n; i++)
+    if (order[gpus[i].kind] < r || (order[gpus[i].kind] == r && i < which)) k++;
+  return k;
+}
+
+// The GPU to separate on, through Vulkan: 1 with its name, its place in Dawn's list and its PCI address set
+// (g_adapter, g_vk_pci); or 0 with why not. A card before a GPU built in, then a virtual machine's; not software, and
+// not one the game draws with: while serving, the game's (the helper's parent); else RS_STEMS_GAME_PID's, where it's
+// set (for a test), or those RS_STEMS_GAME_PCI names (gpu.sh's). RS_STEMS_GPU=shared lets it be the game's.
+static int vulkan_gpu(char *name, size_t namelen, char *why, size_t whylen) {
+  vk_gpu gpus[VK_MOST];
+  int n = vulkan_gpus(gpus, why, whylen);
+  if (n < 0) return 0;
+  const char *e = getenv("RS_STEMS_GPU"), *test = getenv("RS_STEMS_GAME_PID"), *at = getenv("RS_STEMS_GAME_PCI");
+  int shared = e && !strcmp(e, "shared");
+  pid_t game = g_game ? g_game : test && *test ? (pid_t)atoi(test) : 0;
+  char games[GAME_MOST][16];
+  int n_game = game && !shared ? gpus_of(game, games) : 0;
+  // RS_STEMS_GAME_PCI, without a game: the GPUs it would draw with, by PCI address (gpu.sh's check of the GPU the
+  // helper takes then: 0000:03:00.0, several with commas)
+  if (!game && !shared && at)
+    for (const char *p = at; *p && n_game < GAME_MOST; p += strcspn(p, ","), p += *p == ',') {
+      size_t len = strcspn(p, ",");
+      if (len && len < sizeof games[0]) snprintf(games[n_game++], sizeof games[0], "%.*s", (int)len, p);
+    }
+  if (n_game < 0) {
+    snprintf(why, whylen, "the GPU the game draws with can't be told (its files in /proc can't be read)");
+    return 0;
+  }
+  static const int rank[5] = {0, 2, 3, 1, 0};  // by Vulkan's kind: a card, then built in, then a virtual machine's
+  int best = -1, theirs = -1;
+  char others[300] = "";
+  for (int i = 0; i < n; i++) {
+    if (!rank[gpus[i].kind]) {
+      size_t m = strlen(others);
+      snprintf(others + m, sizeof others - m, "%s%s", m ? ", " : "", gpus[i].name);
+      continue;
+    }
+    int its = 0;  // the game's: one it draws with, or, where it draws with any, one whose address isn't known
+    for (int j = 0; j < n_game && !its; j++) its = !*gpus[i].pci || !strcmp(gpus[i].pci, games[j]);
+    if (its) {
+      if (theirs < 0) theirs = i;
+    } else if (best < 0 || rank[gpus[i].kind] > rank[gpus[best].kind])
+      best = i;
+  }
+  if (best < 0) {
+    if (theirs >= 0)
+      snprintf(why, whylen,
+               "%.250s is the GPU the game draws with, and separating there holds up its frames "
+               "(RS_STEMS_GPU=shared uses it all the same)", gpus[theirs].name);
+    else
+      snprintf(why, whylen, "Vulkan has no GPU%s%.250s", *others ? ", only " : "", others);
+    return 0;
+  }
+  snprintf(name, namelen, "%s%s%s", gpus[best].name, *gpus[best].pci ? ", at " : "", gpus[best].pci);
+  snprintf(g_adapter, sizeof g_adapter, "%d", dawn_index(gpus, n, best));
+  snprintf(g_vk_pci, sizeof g_vk_pci, "%s", gpus[best].pci);
+  return 1;
+}
+
+// The kernel counts the work done on the GPU at that PCI address (amdgpu's, i915's and xe's, from Linux 5.19 on):
+// a device file of its own, opened here, has the count
+static int counted(const char *pci) {
+  char path[300];
+  snprintf(path, sizeof path, "/sys/bus/pci/devices/%s/drm", pci);
+  DIR *d = opendir(path);
+  int is = 0;
+  for (struct dirent *de; d && !is && (de = readdir(d));) {
+    if (strncmp(de->d_name, "renderD", 7)) continue;
+    snprintf(path, sizeof path, "/dev/dri/%s", de->d_name);
+    int fd = open(path, O_RDWR | O_CLOEXEC);
+    if (fd < 0) break;
+    snprintf(path, sizeof path, "/proc/self/fdinfo/%d", fd);
+    is = gpu_work(path) >= 0;
+    close(fd);
+  }
+  if (d) closedir(d);
+  return is;
+}
+
+// After the first segment on the GPU: 0 where the work went to the GPU meant, or where the kernel doesn't count it
+// there; -1 with why where it went to another, or where the GPU meant is counted and none went to it (Dawn's list is
+// shorter than Vulkan's where Dawn passes over a GPU, and its place then names the next: a software one, or a GPU not
+// counted)
+static int on_the_gpu_meant(char *why, size_t whylen) {
+  char used[16];
+  if (!*g_vk_pci) return 0;
+  if (own_gpu(used, sizeof used)) {
+    if (!strcmp(used, g_vk_pci)) return 0;
+    snprintf(why, whylen, "the WebGPU plugin took the GPU at %s, not the one at %s", used, g_vk_pci);
+    return -1;
+  }
+  if (!counted(g_vk_pci)) return 0;
+  snprintf(why, whylen, "the WebGPU plugin's work didn't go to the GPU at %s", g_vk_pci);
+  return -1;
+}
+
+// The WebGPU plugin at lib, registered with ONNX Runtime, and its device: 0, or -1 with why
+static int webgpu_open(const char *lib, char *why, size_t whylen) {
+  if (bad(g_ort->RegisterExecutionProviderLibrary(g_env, "webgpu", lib), "the WebGPU plugin", why, whylen)) return -1;
+  const OrtEpDevice *const *devices = NULL;
+  size_t n = 0;
+  if (bad(g_ort->GetEpDevices(g_env, &devices, &n), "the WebGPU plugin", why, whylen)) return -1;
+  for (size_t i = 0; i < n; i++)
+    if (!strcmp(g_ort->EpDevice_EpName(devices[i]), WEBGPU_EP)) {
+      g_webgpu = devices[i];
+      return 0;
+    }
+  snprintf(why, whylen, "the WebGPU plugin found no GPU");
+  return -1;
+}
+
+// The session, on the GPU (gpu: 1 through CUDA, 2 through Vulkan) or the CPU. 0, or -1 with err.
 static int create(const char *path, int gpu, char *err, size_t errlen) {
   OrtSessionOptions *so = NULL;
   if (bad(g_ort->CreateSessionOptions(&so), "ONNX Runtime", err, errlen)) return -1;
@@ -412,7 +766,7 @@ static int create(const char *path, int gpu, char *err, size_t errlen) {
            bad(g_ort->DisableCpuMemArena(so), "options", err, errlen) ||
            bad(g_ort->DisableMemPattern(so), "options", err, errlen) ||
            bad(g_ort->AddSessionConfigEntry(so, "session.intra_op.allow_spinning", "0"), "options", err, errlen);
-  if (!rc && gpu) {
+  if (!rc && gpu == 1) {
     // the GPU's memory as it is asked for, not in doublings; the convolutions' algorithms by cuDNN's heuristics, not
     // timed one by one on the first segment (which also asks for large workspaces)
     static const char *const keys[] = {"arena_extend_strategy", "cudnn_conv_algo_search"};
@@ -422,6 +776,12 @@ static int create(const char *path, int gpu, char *err, size_t errlen) {
          bad(g_ort->UpdateCUDAProviderOptions(cuda, keys, values, 2), "CUDA", err, errlen) ||
          bad(g_ort->SessionOptionsAppendExecutionProvider_CUDA_V2(so, cuda), "CUDA", err, errlen);
     if (cuda) g_ort->ReleaseCUDAProviderOptions(cuda);
+  } else if (!rc && gpu == 2) {
+    // the GPU vulkan_gpu chose, by its place in Dawn's list as sorted for high performance (the plugin's other
+    // settings: as they are, which were the fastest)
+    const char *keys[] = {"powerPreference", "adapterIndex"}, *values[] = {"high-performance", g_adapter};
+    rc = bad(g_ort->SessionOptionsAppendExecutionProvider_V2(so, g_env, &g_webgpu, 1, keys, values, 2), "WebGPU", err,
+             errlen);
   }
   rc = rc || bad(g_ort->CreateSession(g_env, path, so, &g_session), "the model doesn't load", err, errlen);
   g_ort->ReleaseSessionOptions(so);
@@ -454,21 +814,30 @@ static int load_locked(const char *home, double *secs, char *err, size_t errlen)
   char why[512] = "";
   snprintf(g_model_path, sizeof g_model_path, "%s/%s", home, MODEL_NAME);
   if (access(g_model_path, R_OK)) FAIL("no model at %s (stems/install.sh)", g_model_path);
-  int gpu = 0, nvidia = 0;
+  int gpu = 0, nvidia = 0;  // gpu: 1 through CUDA, 2 through Vulkan
+  char plugin[4300] = "", vulkan[256] = "";
   if (!g_ort) {
     const char *e = getenv("RS_STEMS_GPU");
     char dir[4200], cuda[4300], nv[4300];
     snprintf(dir, sizeof dir, "%s/gpu", home);
     snprintf(cuda, sizeof cuda, "%s/libonnxruntime_providers_cuda.so", dir);
     snprintf(nv, sizeof nv, "%s/nvidia", dir);
+    // (a whole path: ONNX Runtime takes a relative one from its own folder)
+    snprintf(plugin, sizeof plugin, "%s/" WEBGPU_LIB, dir);
     if (e && *e == '0')
       snprintf(g_device, sizeof g_device, "the CPU (RS_STEMS_GPU=0)");
-    else if (access(cuda, R_OK))
-      snprintf(g_device, sizeof g_device, "the CPU (no GPU package of ONNX Runtime in %s)", dir);
-    else if ((nvidia = nvidia_open(nv)), (g_ort = ort_open(dir, why, sizeof why)))
-      gpu = 1;
-    else
-      snprintf(g_device, sizeof g_device, "the CPU (not the GPU: %.600s)", why);
+    else if (!access(cuda, R_OK)) {
+      if ((nvidia = nvidia_open(nv)), (g_ort = ort_open(dir, why, sizeof why)))
+        gpu = 1;
+      else
+        snprintf(g_device, sizeof g_device, "the CPU (not the GPU: %.600s)", why);
+    } else if (!access(plugin, R_OK)) {
+      if (vulkan_gpu(vulkan, sizeof vulkan, why, sizeof why))
+        gpu = 2;
+      else
+        snprintf(g_device, sizeof g_device, "the CPU (not the GPU: %.600s)", why);
+    } else
+      snprintf(g_device, sizeof g_device, "the CPU (nothing for the GPU in %s)", dir);
     if (!g_ort && !(g_ort = ort_open(home, err, errlen))) return -1;
   }
   if (!g_env) {
@@ -479,11 +848,19 @@ static int load_locked(const char *home, double *secs, char *err, size_t errlen)
   if (!g_mem && bad(g_ort->CreateCpuMemoryInfo(OrtDeviceAllocator, OrtMemTypeDefault, &g_mem), "ONNX Runtime", err,
                     errlen))
     return -1;
+  if (gpu == 2 && webgpu_open(plugin, why, sizeof why)) {
+    gpu = 0;
+    snprintf(g_device, sizeof g_device, "the CPU (not the GPU: %.600s)", why);
+  }
   // the GPU tried once: after it has failed, the CPU (to_cpu)
-  if (gpu && !create(g_model_path, 1, why, sizeof why) && !first_run(why, sizeof why)) {
+  if (gpu && !create(g_model_path, gpu, why, sizeof why) && !first_run(why, sizeof why) &&
+      !(gpu == 2 && on_the_gpu_meant(why, sizeof why))) {
     g_gpu = 1;
-    snprintf(g_device, sizeof g_device, "the GPU, through CUDA (%s)",
-             nvidia ? "NVIDIA's libraries in gpu/nvidia" : "the system's CUDA and cuDNN");
+    if (gpu == 2)
+      snprintf(g_device, sizeof g_device, "the GPU, through Vulkan (%s)", vulkan);
+    else
+      snprintf(g_device, sizeof g_device, "the GPU, through CUDA (%s)",
+               nvidia ? "NVIDIA's libraries in gpu/nvidia" : "the system's CUDA and cuDNN");
   } else if (gpu) {
     if (g_session) g_ort->ReleaseSession(g_session);
     g_session = NULL;
