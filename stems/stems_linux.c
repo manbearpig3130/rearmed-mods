@@ -28,6 +28,7 @@
 
 #include <onnxruntime_c_api.h>
 
+#include "../src/stems_env.h"
 #include "stems_dsp.h"
 #include "stems_platform.h"
 
@@ -76,6 +77,11 @@ void platform_init(int serving) {
   // ~/.cache/Microsoft/DeveloperTools, sent over HTTPS. Off before anything of it runs (and before any thread, as
   // setenv must be); the network guard would only stop the sending, not the files.
   setenv("ORT_DISABLE_TELEMETRY", "1", 1);
+  // None of Vulkan's layers for a window or its frames (MangoHud's, OBS's: ../src/stems_env.h), however the helper
+  // was started: the game's mod leaves them out, but the environment of gpu.sh's check, install.sh's or a terminal may
+  // have one on (MANGOHUD=1 set for every program). Each layer's switch to turn it off is set before Vulkan, which
+  // reads them, is first opened.
+  for (size_t i = 0; i < STEMS_NLAYERS; i++) setenv(STEMS_LAYERS[i][1], "1", 1);
   no_network();
   // serving, every thread the helper starts from here on (they take it from this one) only gets a CPU that nothing
   // else wants: the game's threads always go first

@@ -1,7 +1,21 @@
-// Song Stems' mix of a block and its search for a song's .wem (src/stems_mix.h)
+// Song Stems' mix of a block and its search for a song's .wem (src/stems_mix.h), and its helper's environment
+// (src/stems_env.h)
 #include <math.h>
+#include "../src/stems_env.h"
 #include "../src/stems_mix.h"
 #include "check.h"
+
+static int count(char **env, const char *var) {
+  int n = 0;
+  for (char **p = env; p && *p; p++) n += !strcmp(*p, var);
+  return n;
+}
+
+static int named(char **env, const char *name) {
+  int n = 0;
+  for (char **p = env; p && *p; p++) n += stems_env_is(*p, name);
+  return n;
+}
 
 int main(void) {
   // gain 0 is the backing, gain 1 the song; the ramp moves by step a frame and stops at the target
@@ -63,5 +77,56 @@ int main(void) {
   CHECK(stems_gate(10000, 100, 10000, 10000, 1000, 10, 0.2f, &on, &lv) == 0 && on == 0);  // past the end
   on = 1;
   CHECK(stems_gate(5000, 100, 3000, 10000, 1000, 10, 0.2f, &on, &lv) == 0 && on == 0);  // a jump past what is written
+
+  // the helper's environment: as `mangohud --dlsym` starts the game, with a launcher's and a test's additions
+  char *game[] = {"HOME=/home/p",
+                  "MANGOHUD=1",
+                  "MANGOHUD_CONFIG=read_cfg,gpu_stats=0",
+                  "LD_PRELOAD=/usr/$LIB/mangohud/libMangoHud_shim.so",
+                  "RS_KEY_FIFO=/tmp/k",
+                  "DYLD_INSERT_LIBRARIES=/x/libkeys.dylib:/y/libnetguard.dylib:/z/libother.dylib",
+                  "ENABLE_VK_LAYER_VALVE_steam_overlay_1=1",
+                  "OBS_VKCAPTURE=1",
+                  "ENABLE_VKBASALT=1",
+                  "DISABLE_MANGOHUD=0",
+                  "VK_INSTANCE_LAYERS=VK_LAYER_MESA_overlay",
+                  "VK_LOADER_LAYERS_ENABLE=*mangohud*",
+                  "NODEVICE_SELECT=1",
+                  "DRI_PRIME=1",
+                  "__NV_PRIME_RENDER_OFFLOAD=1",
+                  "VK_LOADER_DEBUG=error",
+                  "MANGOHUDX=1",
+                  "RS_NATIVE_HOME=/home/p/.local/share/rs-rearmed",
+                  NULL};
+  char **e = stems_helper_env(game, 1);
+  CHECK(e != NULL);
+  CHECK(named(e, "MANGOHUD") == 0 && named(e, "LD_PRELOAD") == 0 && named(e, "RS_KEY_FIFO") == 0);
+  CHECK(named(e, "ENABLE_VK_LAYER_VALVE_steam_overlay_1") == 0 && named(e, "OBS_VKCAPTURE") == 0);
+  CHECK(named(e, "ENABLE_VKBASALT") == 0);
+  CHECK(named(e, "VK_INSTANCE_LAYERS") == 0 && named(e, "VK_LOADER_LAYERS_ENABLE") == 0);
+  for (size_t l = 0; l < STEMS_NLAYERS; l++) {  // each layer's switch, once, set to turn it off
+    char off[128];
+    snprintf(off, sizeof off, "%s=1", STEMS_LAYERS[l][1]);
+    CHECK(count(e, off) == 1 && named(e, STEMS_LAYERS[l][1]) == 1);
+  }
+  CHECK(count(e, "DYLD_INSERT_LIBRARIES=/y/libnetguard.dylib") == 1);
+  CHECK(count(e, "HOME=/home/p") == 1 && count(e, "NODEVICE_SELECT=1") == 1 && count(e, "DRI_PRIME=1") == 1);
+  CHECK(count(e, "__NV_PRIME_RENDER_OFFLOAD=1") == 1 && count(e, "VK_LOADER_DEBUG=error") == 1);
+  CHECK(count(e, "MANGOHUD_CONFIG=read_cfg,gpu_stats=0") == 1 && count(e, "MANGOHUDX=1") == 1);
+  CHECK(count(e, "RS_NATIVE_HOME=/home/p/.local/share/rs-rearmed") == 1);
+  int n = 0;
+  while (e && e[n]) n++;
+  CHECK(n == 9 + (int)STEMS_NLAYERS);  // the 9 kept and the switches
+  stems_env_free(e);
+  // the Mac's: the layers are Linux's, and its environment keeps them as they are
+  e = stems_helper_env(game, 0);
+  CHECK(e != NULL && count(e, "MANGOHUD=1") == 1 && count(e, "DISABLE_MANGOHUD=0") == 1);
+  CHECK(named(e, "LD_PRELOAD") == 0 && named(e, "RS_KEY_FIFO") == 0 && named(e, "DISABLE_VKBASALT") == 0);
+  CHECK(count(e, "DYLD_INSERT_LIBRARIES=/y/libnetguard.dylib") == 1);
+  stems_env_free(e);
+  char *plain[] = {"DYLD_INSERT_LIBRARIES=/x/libkeys.dylib", "PATH=/usr/bin", NULL};  // no guard: none of it
+  e = stems_helper_env(plain, 1);
+  CHECK(e != NULL && named(e, "DYLD_INSERT_LIBRARIES") == 0 && count(e, "PATH=/usr/bin") == 1);
+  stems_env_free(e);
   return check_done("stems");
 }

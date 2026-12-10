@@ -35,6 +35,7 @@
 #include "rsmods.h"
 #include "rsmods_files.h"
 #include "rsmods_tuning.h"
+#include "stems_env.h"
 #include "stems_index.h"
 #include "stems_mix.h"
 
@@ -174,27 +175,14 @@ static void folders(void) {
 // The helper gets the network guard, as the game has it, and nothing else of DYLD_INSERT_LIBRARIES (a test's key
 // injector would take the game's keys), and no RS_KEY_FIFO. On Linux the game's guard is in the program, not injected,
 // and the helper has its own (stems_linux.c); nothing of LD_PRELOAD goes to it (a launcher's overlay, a test's
-// injector).
+// injector), nor any of Vulkan's layers for a window or its frames (MangoHud's, which the game's Performance overlay
+// turns on with MANGOHUD=1, crashed the helper as it ended): stems_env.h.
 static char **helper_env(void) {
-  int n = 0;
-  while (environ[n]) n++;
-  char **env = calloc((size_t)n + 1, sizeof *env);
-  if (!env) return NULL;
-  int k = 0;
-  for (int i = 0; i < n; i++) {
-    if (!strncmp(environ[i], "RS_KEY_FIFO=", 12) || !strncmp(environ[i], "LD_PRELOAD=", 11)) continue;
-    if (!strncmp(environ[i], "DYLD_INSERT_LIBRARIES=", 22)) {
-      const char *v = environ[i] + 22, *g = strstr(v, "libnetguard.dylib");
-      if (!g) continue;
-      const char *s = g;
-      while (s > v && s[-1] != ':') s--;
-      int len = (int)(g + strlen("libnetguard.dylib") - s);
-      if (asprintf(&env[k], "DYLD_INSERT_LIBRARIES=%.*s", len, s) > 0) k++;
-      continue;
-    }
-    if ((env[k] = strdup(environ[i]))) k++;
-  }
-  return env;
+#ifdef __APPLE__
+  return stems_helper_env(environ, 0);
+#else
+  return stems_helper_env(environ, 1);
+#endif
 }
 
 // A helper that has ended is waited for, or it would stay in the process table for as long as the game runs
@@ -232,10 +220,7 @@ static void start_helper(void) {
   if (!e) g_helper = pid;
   posix_spawnattr_destroy(&at);
   posix_spawn_file_actions_destroy(&fa);
-  if (env) {
-    for (char **p = env; *p; p++) free(*p);
-    free(env);
-  }
+  stems_env_free(env);
   rsm_log("song stems: starting the helper (%s)", e ? strerror(e) : "started");
 }
 
