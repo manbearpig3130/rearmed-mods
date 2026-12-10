@@ -30,10 +30,15 @@ Two pieces:
 
 The game starts the helper (`rs-stems serve`) when `SongStems` is on and the helper is installed: with the network
 guard, if the game has it, and none of the game's open files. On Linux the game's guard is part of the game's program
-and doesn't go to the helper, which has its own from its start: a seccomp filter under which a socket other than a
-Unix one, and io_uring, fail (`stems_linux.c`). A helper that doesn't come is started three times, 30 s
-apart; one that came and has ended (the helper ends when `SongStems` is turned off) is started again. The mod writes
-commands to the FIFO `commands`, one a line, fields separated by a tab; the helper answers through files.
+and doesn't go to the helper, which has its own from its start: a seccomp filter under which a socket other than a Unix
+one, and io_uring, fail (`stems_linux.c`). Nor do Vulkan's layers for a window or its frames: MangoHud's (which the
+game's Performance overlay turns on with `MANGOHUD=1`), Steam's overlay, OBS's capture, vkBasalt, gamescope's and the
+low-latency layer, and Steam's recorder of pipelines are left out of the helper's environment and turned off by their
+switches (`DISABLE_MANGOHUD=1` and the like: [`src/stems_env.h`](../src/stems_env.h)), and the helper turns them off for
+itself too, however it was started. In the helper MangoHud's crashed it as it ended. A helper that doesn't come is
+started three times, 30 s apart; one that came and has ended (the helper ends when `SongStems` is turned off) is started
+again. The mod writes commands to the FIFO `commands`, one a line, fields separated by a tab; the helper answers through
+files.
 
 | Line | |
 |---|---|

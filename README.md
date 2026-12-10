@@ -750,6 +750,7 @@ src/mod_cache.c          the archives the game is given for those two
 src/mod_*.c              one file per mod
 src/seven*.c, seven.h    Seven-String Guitar's parts (mod_seven_string.c turns them on)
 src/stems_mix.h          Song Stems' mix of a block, and which .wem a song's bank plays (no game: tested as is)
+src/stems_env.h          what Song Stems' helper is started with, of the game's environment (no game: tested as is)
 src/stems_index.c, .h    Song Stems' way from a song to its archive and its .wem (no game: tested as is)
 src/song_info.c, .h      a song's title and artist from its archive's manifest (no game: tested as is)
 src/song_plan.c, .h      a manifest's tone slots as Tone Host sends a tone (no game: tested as is)
@@ -826,8 +827,8 @@ doesn't fit; the game then goes on as without the mod:
 - A song's key goes into file names (the score screenshots) only without `/` and `:`.
 
 `rs-stems` is started with none of the game's open files and without a test's key injector in its environment
-(`helper_env` in `src/mod_song_stems.c`). A new reader of such a file is to keep to the same rule; a damaged file is
-the test for it (`tests/test_7z.c` has archives the reader refuses).
+(`helper_env` in `src/mod_song_stems.c`, `src/stems_env.h`). A new reader of such a file is to keep to the same rule; a
+damaged file is the test for it (`tests/test_7z.c` has archives the reader refuses).
 
 ### Releases
 
