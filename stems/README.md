@@ -12,7 +12,8 @@ Two pieces:
 - **The helper**, `rs-stems`, a separate process. It decodes the song's Wwise Vorbis audio, separates it with Demucs
   (htdemucs_6s) and keeps the result in a cache of a fixed size. On a Mac the model is converted to Core ML and runs on
   the Neural Engine, never the GPU; on Linux (x86-64) it is exported to ONNX and runs in ONNX Runtime on the CPU, or on
-  an NVIDIA GPU where the helper has ONNX Runtime's GPU package.
+  an NVIDIA GPU where the helper has ONNX Runtime's GPU package, or through Vulkan on another GPU, one the game doesn't
+  draw with, where it has ONNX Runtime's WebGPU plugin.
 
 ## Folders
 
@@ -20,7 +21,7 @@ Two pieces:
 |---|---|
 | `~/Library/Application Support/RS Re-ARMed/stems/` | the helper: `rs-stems` and the compiled model `htdemucs_6s.mlmodelc` (both editions use it) |
 | `~/Library/Caches/RS Re-ARMed/stems/` | the cache: `<file id>.<part>.m4a`, `index.tsv`, `codebooks.bin`, `rs-stems.log`, `rs-stems.lock`, the FIFO `commands`, and `work/` |
-| Linux: `stems/` in RS Re-ARMed's folder (`$RS_NATIVE_HOME`, else `~/.local/share/rs-rearmed`) | the helper: `rs-stems`, ONNX Runtime's `libonnxruntime.so.1` and the model `htdemucs_6s.onnx`; for an NVIDIA GPU, `gpu/` |
+| Linux: `stems/` in RS Re-ARMed's folder (`$RS_NATIVE_HOME`, else `~/.local/share/rs-rearmed`) | the helper: `rs-stems`, ONNX Runtime's `libonnxruntime.so.1` and the model `htdemucs_6s.onnx`; for a GPU, `gpu/` |
 | Linux: `~/.cache/rs-rearmed/stems/` (in `$XDG_CACHE_HOME` if set) | the cache, as the Mac's, with `<file id>.<part>.opus` |
 
 `RS_STEMS_HOME` and `RS_STEMS_CACHE` override the two.
@@ -179,3 +180,32 @@ RTX 2080 Ti, with CUDA 13, a song of 6 minutes takes 10 s (its first 30 s in 2.5
 the GPU's memory, which the helper keeps while it runs, and comes out 81 dB from the CPU's, with NVIDIA's downloaded
 libraries and with Arch's CUDA 13.5 and cuDNN 9.29 alike. ONNX Runtime 1.32's CUDA 12 build needs CUDA 12.8 or later:
 12.6 lacks functions it calls.
+
+Without an NVIDIA GPU, `sh gpu.sh` sets up another, AMD's or Intel's, for Vulkan (`sh gpu.sh --vulkan` whatever the
+GPU): it downloads ONNX Runtime's WebGPU plugin (`libonnxruntime_providers_webgpu.so`, from its package on PyPI,
+`onnxruntime-ep-webgpu` 0.6.0, 7 MB, pinned to its SHA-256) into `gpu/`, where the helper registers it with its own ONNX
+Runtime, and the plugin's Dawn runs the network on the system's Vulkan (`libvulkan.so.1` and the GPU's driver for it,
+Mesa's RADV or ANV); without Vulkan it says what to install. But not on the GPU the game draws with: the network's work
+reaches the GPU in pieces of tens of milliseconds each, and the game's frames wait behind them. With the game on a Ryzen
+5 PRO 4650GE's Radeon graphics, its main menu went from 60 frames a second to 4.6 while a song separated there, and to
+17 with the work handed over a piece at a time (the plugin's `maxNumPendingDispatches`), against 58.6 with the song on
+the CPU. So while the game runs, the helper takes a GPU the game doesn't draw with: a second card, or the GPU built into
+the processor where the game draws on a card. It reads the game's open files in `/proc` (the helper's parent's, or
+`RS_STEMS_GAME_PID`'s for a test): the DRM devices it has done work on (their `fdinfo`) and NVIDIA's `/dev/nvidiaN`,
+each with its PCI address, which it matches to Vulkan's GPUs (`VK_EXT_pci_bus_info`). A card goes before a GPU built
+into the processor, and a software one (llvmpipe, 13 times slower than the CPU) is never taken. Where the game's GPU is
+the only one, or the game's files can't be read, the helper separates on the CPU, and says why in the log;
+`RS_STEMS_GPU=shared` takes the game's GPU all the same. Dawn takes a GPU by its place in its own list, which the helper
+works out the same way (the plugin's `adapterIndex`, with Mesa's device-select layer off so that both see one order),
+and after the first segment the kernel's count of the helper's own work on each GPU shows that it went to the one meant,
+else the CPU (where the kernel counts it: amdgpu's, i915's and xe's, from Linux 5.19). With two GPUs or more, `gpu.sh`
+loads the model as the helper would with the game on each GPU in turn (`RS_STEMS_GAME_PCI`, the PCI addresses the helper
+takes for the game's), says where it went each time, and keeps `gpu/` where any of them was a GPU; with one, it loads it
+once and says the game's GPU is used only with `RS_STEMS_GPU=shared`. Stopped while the model loads, it puts the setup
+before it back. The settings app offers **Set Up GPU** for Vulkan where the system has two GPUs or more and none of
+NVIDIA's (`linux/gui/gpu.py` counts them in `/sys/class/drm`, as `gpu.sh` does), and shows what `gpu.sh` said after it.
+
+On that 4650GE without the game, a song of 3:30 separates in 181 s on its GPU against 207 s on its CPU (4 threads),
+with 37 s of CPU time against 692 s, and 1.25 GB of memory against 3.2 GB (and about 3.1 GB of the GPU's, which on
+this processor is the system's); it comes out 84 dB from the CPU's. A GPU built into a processor may be little faster
+than the CPU beside it. Not yet tried: a card of AMD's or Intel's, and two GPUs with the game on one of them.

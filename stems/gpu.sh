@@ -1,6 +1,8 @@
 #!/bin/sh
-# gpu.sh: Song Stems' helper on an NVIDIA GPU (Linux). The helper needs ONNX Runtime's GPU package, which this downloads
-# (Microsoft's release on GitHub, checked against its SHA-256) into gpu/ in the helper's folder, and CUDA and cuDNN 9:
+# gpu.sh: Song Stems' helper on a GPU (Linux): an NVIDIA GPU through CUDA, another (AMD's, Intel's) through Vulkan.
+#
+# NVIDIA: the helper needs ONNX Runtime's GPU package, which this downloads (Microsoft's release on GitHub, checked
+# against its SHA-256) into gpu/ in the helper's folder, and CUDA and cuDNN 9:
 #
 #   the system's, by default: CUDA 13, or 12.8 or later, and cuDNN 9, installed from the distribution (on Arch,
 #   sudo pacman -S cuda cudnn) where the library loader finds them. About 250 MB to download for CUDA 13, 470 MB for 12.
@@ -12,12 +14,21 @@
 #   (2.7 GB on disk).
 #
 # CUDA 13 is for a card of compute capability 7.5 or later (RTX 20, GTX 16 and later) with a driver of 580 or later;
-# CUDA 12 for an older card from 6.0 (GTX 10), or a driver from 525. It needs the NVIDIA driver and no root, and writes
-# nowhere but gpu/.
+# CUDA 12 for an older card from 6.0 (GTX 10), or a driver from 525. It needs the NVIDIA driver.
 #
-#   sh gpu.sh                  set it up with the system's CUDA (or again)
-#   sh gpu.sh --download       set it up with NVIDIA's own copies, downloaded
-#   sh gpu.sh --cuda 12        CUDA 12 (or 13) whatever the card, with either
+# Another GPU, or any with --vulkan: ONNX Runtime's WebGPU plugin (its package on PyPI, onnxruntime-ep-webgpu, 7 MB,
+# checked against its SHA-256) in gpu/, which runs the helper's own ONNX Runtime on the GPU through the system's Vulkan
+# (libvulkan.so.1 and the GPU's driver for it, which a desktop has for Steam's games). While the game runs, the helper
+# uses a GPU the game doesn't draw with: a second card, or the GPU built into the processor where the game draws on a
+# card. On the GPU the game draws with, its frames wait behind the separation (a main menu at 60 frames a second went
+# to 5), so with that one alone the helper separates on the CPU, unless RS_STEMS_GPU=shared is set (stems_linux.c).
+#
+# Either needs no root, and writes nowhere but gpu/.
+#
+#   sh gpu.sh                  set it up: CUDA with the system's CUDA for an NVIDIA GPU, else Vulkan (or again)
+#   sh gpu.sh --download       NVIDIA: set it up with NVIDIA's own copies, downloaded
+#   sh gpu.sh --cuda 12        NVIDIA: CUDA 12 (or 13) whatever the card, with either
+#   sh gpu.sh --vulkan         through Vulkan, whatever the GPU (an NVIDIA card too, beside another)
 #   sh gpu.sh --remove         take it away: the helper separates on the CPU
 #
 # The helper takes it up the next time the game starts it: start the game again, or turn Song Stems off and on. At the
@@ -27,21 +38,31 @@
 # offers it then), 1 for anything else, 2 for a wrong option. The settings app's Set Up GPU runs it too
 # (linux/gui/gpu.py), with RS_STEMS_APP=1: what it says to do next then names the app's buttons, not commands.
 #
-# ONNX Runtime's version here is the helper's own (build.sh): a helper of another version leaves gpu/ unused.
+# ONNX Runtime's version here is the helper's own (build.sh): a helper of another version leaves gpu/ unused. The
+# WebGPU plugin asks for ONNX Runtime 1.24.4 or later.
 set -u
 ort=1.32.0
+webgpu=0.6.0
+webgpu_sha=791d991f2779ae23cdd273d4689413e798080cfa4b736012ec53da8cd14a7c79
+webgpu_url=https://files.pythonhosted.org/packages/98/57/656e7b4071d754674fc9f749bcd9dc0229efc685b084ca71932a34d7cad4/onnxruntime_ep_webgpu-0.6.0-py3-none-manylinux_2_28_x86_64.whl
 cuda=""
 remove=0
 download=0
+vulkan=0
 while [ $# -gt 0 ]; do
   case $1 in
     --cuda) cuda=${2:-}; shift ;;
     --download) download=1 ;;
+    --vulkan) vulkan=1 ;;
     --remove) remove=1 ;;
-    *) echo "usage: sh gpu.sh [--download] [--cuda 12|13] [--remove]" >&2; exit 2 ;;
+    *) echo "usage: sh gpu.sh [--download] [--cuda 12|13] [--vulkan] [--remove]" >&2; exit 2 ;;
   esac
   shift
 done
+if [ "$vulkan" = 1 ] && { [ "$download" = 1 ] || [ -n "$cuda" ]; }; then
+  echo "--download and --cuda are for CUDA, not --vulkan." >&2
+  exit 2
+fi
 
 # What to do next, as the settings app's buttons or as commands
 if [ -n "${RS_STEMS_APP:-}" ]; then
@@ -73,12 +94,182 @@ if [ "$remove" = 1 ]; then
   exit 0
 fi
 
+# --- What both ways use ----------------------------------------------------------------------------------------------
+fail() {
+  echo "$*" >&2
+  rm -rf "$new"
+  exit 1
+}
+
+# fetch <url> <file> <sha256>: downloaded, and checked
+fetch() {
+  echo "  $(basename "$2")"
+  curl -fL --retry 3 --progress-bar -o "$2" "$1" || fail "Can't download $1."
+  echo "$3  $2" | sha256sum -c --quiet - || fail "$(basename "$2") isn't what was pinned (its SHA-256 differs)."
+}
+
+# unzip_to <wheel> <folder>, with whatever the system has to unpack a zip
+unzip_to() {
+  if command -v python3 >/dev/null; then
+    python3 -I -m zipfile -e "$1" "$2"
+  elif command -v unzip >/dev/null; then
+    unzip -q "$1" -d "$2"
+  elif command -v bsdtar >/dev/null; then
+    bsdtar -xf "$1" -C "$2"
+  else
+    echo "Needs python3, unzip or bsdtar to unpack it." >&2
+    return 1
+  fi
+}
+
+# room <KB>: that much free in the helper's folder, or it says so and ends
+room() {
+  free=$(df -Pk "$home" | awk 'NR == 2 { print $4 }')
+  if [ "${free:-0}" -lt "$1" ]; then
+    if [ "$1" -lt 1000000 ]; then
+      echo "$((($1 + 999) / 1000)) MB free are needed in $home; there are $((${free:-0} / 1000))." >&2
+    else
+      echo "$((($1 + 999999) / 1000000)) GB free are needed in $home; there are $((${free:-0} / 1000000))." >&2
+    fi
+    exit 1
+  fi
+}
+
+# put_in_place: gpu.new becomes gpu/, with the old one aside (gpu.old) until the new one has loaded the model (keep,
+# drop); stopped before then (the settings app's Stop, or Ctrl-C), the old one is put back
+put_in_place() {
+  rm -rf "$new/dl" "$gpu.old"
+  [ -d "$gpu" ] && mv "$gpu" "$gpu.old"
+  mv "$new" "$gpu" || fail "Can't put it in $gpu."
+  trap 'rm -rf "$gpu"; [ -d "$gpu.old" ] && mv "$gpu.old" "$gpu"; exit 1' HUP INT TERM
+}
+keep() {
+  trap - HUP INT TERM
+  rm -rf "$gpu.old"
+}
+drop() {  # (the old one too: it is the new one that was asked for)
+  trap - HUP INT TERM
+  rm -rf "$gpu" "$gpu.old"
+}
+
+ldc=$(command -v ldconfig || echo /sbin/ldconfig)
+sys_lib() { "$ldc" -p 2>/dev/null | awk -v l="$1" '$1 == l && /x86-64/ { print $NF; exit }'; }
+
+# warm [PCI...]: the model loaded and a segment run, as the helper does (with the game drawing on the GPU at that
+# PCI address, where one is given): 0 where it was on the GPU, else 1; what it said in $said, where in $where
+warm() {
+  said=$(RS_STEMS_HOME="$home" RS_STEMS_GAME_PCI="${1:-}" "$home/rs-stems" warm 2>&1)
+  where=$(echo "$said" | sed -n 's/^model loaded in [0-9.]* s, //p')
+  case $where in "on the GPU"*) return 0 ;; esac
+  return 1
+}
+
 # --- The card and its driver ------------------------------------------------------------------------------------------
-smi=$(nvidia-smi --query-gpu=name,driver_version,compute_cap --format=csv,noheader 2>/dev/null | head -1)
+smi=""
+if [ "$vulkan" != 1 ]; then
+  smi=$(nvidia-smi --query-gpu=name,driver_version,compute_cap --format=csv,noheader 2>/dev/null | head -1)
+  old=$(nvidia-smi --query-gpu=name,driver_version --format=csv,noheader 2>/dev/null | head -1)
+  case $smi in
+    *", "*", "*) ;;
+    *) if [ -n "$old" ]; then
+         echo "$old: an NVIDIA GPU, whose driver doesn't give its compute capability, so it is older than CUDA" \
+           "needs (525 or later). Update the driver, then $say_again; or, from a terminal, sh $0 --vulkan sets it" \
+           "up through Vulkan instead." >&2
+         exit 1
+       fi ;;
+  esac
+fi
 case $smi in
   *", "*", "*) ;;
-  *) echo "No NVIDIA GPU with its driver found (nvidia-smi doesn't answer): Song Stems separates on the CPU." >&2
-     exit 1 ;;
+  *)
+    if [ "$download" = 1 ] || [ -n "$cuda" ]; then
+      echo "No NVIDIA GPU with its driver found (nvidia-smi doesn't answer): --download and --cuda are for one." >&2
+      exit 1
+    fi
+    # --- Another GPU, through Vulkan --------------------------------------------------------------------------------
+    # the GPUs the kernel has (sysfs: each DRM card's PCI device, once), by maker (RS_STEMS_DRM: another folder, for
+    # tests)
+    drm=${RS_STEMS_DRM:-/sys/class/drm}
+    maker() { case $1 in 0x1002) echo AMD ;; 0x8086) echo Intel ;; 0x10de) echo NVIDIA ;; *) echo "A GPU" ;; esac; }
+    gpus=""
+    devs=""  # each as address/vendor
+    count=0
+    for c in "$drm"/card[0-9] "$drm"/card[0-9][0-9]; do
+      [ -e "$c/device/vendor" ] || continue
+      dev=$(basename "$(readlink -f "$c/device")")
+      case " $devs " in *" $dev/"*) continue ;; esac
+      vendor=$(cat "$c/device/vendor")
+      gpus="$gpus${gpus:+, }$(maker "$vendor") ($dev)"
+      devs="$devs $dev/$vendor"
+      count=$((count + 1))
+    done
+    if [ "$count" = 0 ]; then
+      echo "No GPU found: Song Stems separates on the CPU." >&2
+      exit 1
+    fi
+    echo "GPUs: $gpus"
+    if [ -z "$(sys_lib libvulkan.so.1)" ]; then
+      echo
+      echo "Song Stems on the GPU needs Vulkan, which the system hasn't got (libvulkan.so.1). Install it from your"
+      echo "distribution, with your GPU's driver for it, then $say_again:"
+      if grep -qsE '^(ID|ID_LIKE)=.*arch' /etc/os-release; then
+        echo "  sudo pacman -S vulkan-icd-loader vulkan-radeon     (AMD; vulkan-intel for Intel)"
+      elif grep -qsE '^(ID|ID_LIKE)=.*(debian|ubuntu)' /etc/os-release; then
+        echo "  sudo apt install libvulkan1 mesa-vulkan-drivers"
+      elif grep -qsE '^(ID|ID_LIKE)=.*(fedora|rhel)' /etc/os-release; then
+        echo "  sudo dnf install vulkan-loader mesa-vulkan-drivers"
+      else
+        echo "  the Vulkan loader (libvulkan.so.1) and Mesa's Vulkan drivers"
+      fi
+      exit 1
+    fi
+    room 100000
+    echo "Downloading ONNX Runtime's WebGPU plugin $webgpu into $gpu:"
+    rm -rf "$new"
+    mkdir -p "$new/dl/x" || fail "Can't write in $home."
+    fetch "$webgpu_url" "$new/dl/webgpu.whl" "$webgpu_sha"
+    unzip_to "$new/dl/webgpu.whl" "$new/dl/x" || fail "Can't unpack the plugin's package."
+    cp "$new/dl/x/onnxruntime_ep_webgpu/libonnxruntime_providers_webgpu.so" "$new/" || fail "The package has no plugin."
+    lic=$(find "$new/dl/x" -path "*.dist-info/*" -name "LICENSE*" -type f | head -1)
+    notes=$(find "$new/dl/x" -path "*.dist-info/*" -name "ThirdPartyNotices*" -type f | head -1)
+    [ -n "$lic" ] && cp "$lic" "$new/LICENSE-onnxruntime-ep-webgpu.txt"
+    [ -n "$notes" ] && cp "$notes" "$new/ThirdPartyNotices-onnxruntime-ep-webgpu.txt"
+    echo "Vulkan: ONNX Runtime's WebGPU plugin $webgpu, with the system's Vulkan" >"$new/README.txt"
+    put_in_place
+    if [ "$count" = 1 ]; then
+      echo "Loading the model on the GPU:"
+      if warm; then
+        keep
+        echo "  $where"
+        echo "Done, but this is the only GPU, and the game draws with it: while the game runs, Song Stems separates" \
+          "on the CPU, as separating there would hold up the game's frames (RS_STEMS_GPU=shared uses it all the" \
+          "same). $say_remove takes it away."
+        exit 0
+      fi
+    else
+      # as the helper chooses while the game runs: the game on each GPU in turn, and where the model goes then
+      echo "Loading the model where the helper would separate, with the game on each GPU:"
+      ok=0
+      for d in $devs; do
+        if warm "${d%/*}"; then ok=1; fi
+        echo "  the game on $(maker "${d#*/}") (${d%/*}): ${where:-$said}"
+      done
+      if [ "$ok" = 1 ]; then
+        keep
+        echo "Done: Song Stems separates as above from the next time the game starts its helper (start the game" \
+          "again, or turn Song Stems off and on). $say_remove takes it away."
+        exit 0
+      fi
+    fi
+    drop
+    echo "The GPU didn't take the model, so gpu/ is removed again and Song Stems separates on the CPU:" >&2
+    echo "$said" >&2
+    case $said in
+      *"Vulkan has no GPU"*)
+        echo "Vulkan has no driver for the GPU: install your distribution's Mesa Vulkan drivers (on Arch," \
+          "vulkan-radeon or vulkan-intel), then $say_again." >&2 ;;
+    esac
+    exit 1 ;;
 esac
 name=$(echo "$smi" | awk -F', *' '{ print $1 }')
 driver=$(echo "$smi" | awk -F', *' '{ split($2, v, "."); print v[1] + 0 }')
@@ -106,9 +297,7 @@ best=12
 [ "$ok13" = 1 ] && best=13
 
 # --- The system's CUDA and cuDNN, as the library loader finds them (as the helper will) ------------------------------
-ldc=$(command -v ldconfig || echo /sbin/ldconfig)
 need() { echo "libcudart.so.$1 libcublas.so.$1 libcublasLt.so.$1 libcurand.so.10 libcudnn.so.9"; }
-sys_lib() { "$ldc" -p 2>/dev/null | awk -v l="$1" '$1 == l && /x86-64/ { print $NF; exit }'; }
 # the version of library $1 at $2, from the name of the file it leads to (libcudart.so.13.5.76: 13.5.76), if it has one
 version() { r=$(basename "$(readlink -f "$2")"); case $r in "$1".*) echo "${r#"${1%.so.*}.so."}" ;; esac; }
 has_set() {  # has_set 12|13: every library there, and CUDA 12 at 12.8 or later where its version shows
@@ -177,36 +366,12 @@ nvidia-cudnn-cu12 9.29.0.40 d9b9184290e7f9997bcd7ccaef4e992f7f736e0717755bbd6002
 nvidia-cuda-nvrtc-cu12 12.9.86 210cf05005a447e29214e9ce50851e83fc5f4358df8b453155d5e1918094dcb4 https://files.pythonhosted.org/packages/b8/85/e4af82cc9202023862090bfca4ea827d533329e925c758f0cde964cb54b7/nvidia_cuda_nvrtc_cu12-12.9.86-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl"
   [ "$download" = 1 ] && room=4500000
 fi
-free=$(df -Pk "$home" | awk 'NR == 2 { print $4 }')
-if [ "${free:-0}" -lt "$room" ]; then
-  echo "$((room / 1000000 + 1)) GB free are needed in $home; there are $((free / 1000000))." >&2
+room "$room"
+if [ "$download" = 1 ] && ! command -v python3 >/dev/null && ! command -v unzip >/dev/null &&
+  ! command -v bsdtar >/dev/null; then
+  echo "Needs python3, unzip or bsdtar to unpack NVIDIA's packages." >&2
   exit 1
 fi
-if [ "$download" = 1 ]; then
-  if command -v python3 >/dev/null; then
-    unzip_to() { python3 -I -m zipfile -e "$1" "$2"; }
-  elif command -v unzip >/dev/null; then
-    unzip_to() { unzip -q "$1" -d "$2"; }
-  elif command -v bsdtar >/dev/null; then
-    unzip_to() { bsdtar -xf "$1" -C "$2"; }
-  else
-    echo "Needs python3, unzip or bsdtar to unpack NVIDIA's packages." >&2
-    exit 1
-  fi
-fi
-
-fail() {
-  echo "$*" >&2
-  rm -rf "$new"
-  exit 1
-}
-
-# fetch <url> <file> <sha256>: downloaded, and checked
-fetch() {
-  echo "  $(basename "$2")"
-  curl -fL --retry 3 --progress-bar -o "$2" "$1" || fail "Can't download $1."
-  echo "$3  $2" | sha256sum -c --quiet - || fail "$(basename "$2") isn't what was pinned (its SHA-256 differs)."
-}
 
 if [ "$download" = 1 ]; then
   echo "Downloading ONNX Runtime $ort's GPU package and NVIDIA's CUDA $cuda libraries into $gpu:"
@@ -243,28 +408,23 @@ if [ "$download" = 1 ]; then
 else
   from="the system's CUDA and cuDNN"
 fi
-rm -rf "$new/dl"
 echo "CUDA $cuda: ONNX Runtime $ort, with $from" >"$new/README.txt"
-rm -rf "$gpu.old"
-[ -d "$gpu" ] && mv "$gpu" "$gpu.old"
-mv "$new" "$gpu" || fail "Can't put it in $gpu."
-rm -rf "$gpu.old"
+put_in_place
 
 # --- The model loaded on the GPU, and a segment run there, as the helper does ----------------------------------------
 echo "Loading the model on the GPU:"
-said=$(RS_STEMS_HOME="$home" "$home/rs-stems" warm 2>&1)
-case $said in
-  *"on the GPU"*)
-    echo "$said" | sed -n 's/^model loaded/  model loaded/p'
-    echo "Done: Song Stems separates on the GPU from the next time the game starts its helper (start the game again," \
-      "or turn Song Stems off and on). $say_remove takes it away." ;;
-  *)
-    rm -rf "$gpu"
-    echo "The GPU didn't take the model, so gpu/ is removed again and Song Stems separates on the CPU:" >&2
-    echo "$said" >&2
-    if [ "$download" = 0 ]; then
-      echo "With NVIDIA's own copies of CUDA and cuDNN instead of the system's: $say_download" >&2
-      exit 3
-    fi
-    exit 1 ;;
-esac
+if warm; then
+  keep
+  echo "  $where"
+  echo "Done: Song Stems separates on the GPU from the next time the game starts its helper (start the game again," \
+    "or turn Song Stems off and on). $say_remove takes it away."
+else
+  drop
+  echo "The GPU didn't take the model, so gpu/ is removed again and Song Stems separates on the CPU:" >&2
+  echo "$said" >&2
+  if [ "$download" = 0 ]; then
+    echo "With NVIDIA's own copies of CUDA and cuDNN instead of the system's: $say_download" >&2
+    exit 3
+  fi
+  exit 1
+fi

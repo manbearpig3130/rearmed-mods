@@ -8,8 +8,9 @@
 #
 # Linux: the helper folder is RS Re-ARMed's own folder's stems ($RS_NATIVE_HOME/stems, else rs-rearmed/stems in XDG's
 # data folder, ~/.local/share), where rs-stems goes with ONNX Runtime's libonnxruntime.so.1 (and its notices), gpu.sh
-# (which sets the helper up for an NVIDIA GPU) and the model, RS_STEMS_MODEL, default build/stems/htdemucs_6s.onnx
-# (stems/convert/export_onnx.py). Nothing to compile there: the load only checks that the model runs.
+# (which sets the helper up for a GPU: NVIDIA's through CUDA, another through Vulkan) and the model, RS_STEMS_MODEL,
+# default build/stems/htdemucs_6s.onnx (stems/convert/export_onnx.py). Nothing to compile there: the load only checks
+# that the model runs.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/.." && pwd)
