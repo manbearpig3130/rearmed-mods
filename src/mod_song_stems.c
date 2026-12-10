@@ -202,6 +202,13 @@ static void start_helper(void) {
   }
   g_starts++;
   g_started_at = rsm_now();
+  // Out of memory: no start this time, rather than one with the game's whole environment (its LD_PRELOAD, MANGOHUD=1,
+  // RS_KEY_FIFO). It counts as a start, so the next is in 30 s, as for a helper that didn't come.
+  char **env = helper_env();
+  if (!env) {
+    rsm_log("song stems: not starting the helper (out of memory)");
+    return;
+  }
   posix_spawn_file_actions_t fa;
   posix_spawn_file_actions_init(&fa);
   for (int f = 0; f < 3; f++) posix_spawn_file_actions_addopen(&fa, f, "/dev/null", f ? O_WRONLY : O_RDONLY, 0);
@@ -214,9 +221,8 @@ static void start_helper(void) {
   posix_spawn_file_actions_addclosefrom_np(&fa, 3);  // (glibc 2.34's: Linux has no POSIX_SPAWN_CLOEXEC_DEFAULT)
 #endif
   char *argv[] = {exe, "serve", NULL};
-  char **env = helper_env();
   pid_t pid = 0;
-  int e = posix_spawn(&pid, exe, &fa, &at, argv, env ? env : environ);
+  int e = posix_spawn(&pid, exe, &fa, &at, argv, env);
   if (!e) g_helper = pid;
   posix_spawnattr_destroy(&at);
   posix_spawn_file_actions_destroy(&fa);
