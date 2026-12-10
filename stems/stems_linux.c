@@ -83,9 +83,11 @@ void platform_init(int serving) {
   setenv("ORT_DISABLE_TELEMETRY", "1", 1);
   // None of Vulkan's layers for a window or its frames (MangoHud's, OBS's: ../src/stems_env.h), however the helper
   // was started: the game's mod leaves them out, but the environment of gpu.sh's check, install.sh's or a terminal may
-  // have one on (MANGOHUD=1 set for every program). Each layer's switch to turn it off is set before Vulkan, which
+  // have one on (MANGOHUD=1 set for every program) or name one to load (VK_INSTANCE_LAYERS, which loads it with its
+  // switch set all the same). Each layer's variable goes and its switch to turn it off is set, and the variables that
+  // name layers go, as in the environment the mod gives the helper; here before any thread, and before Vulkan, which
   // reads them, is first opened.
-  for (size_t i = 0; i < STEMS_NLAYERS; i++) setenv(STEMS_LAYERS[i][1], "1", 1);
+  stems_layers_off();
   no_network();
   // serving, every thread the helper starts from here on (they take it from this one) only gets a CPU that nothing
   // else wants: the game's threads always go first

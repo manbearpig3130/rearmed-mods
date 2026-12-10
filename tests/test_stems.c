@@ -97,6 +97,10 @@ int main(void) {
                   "VK_LOADER_DEBUG=error",
                   "MANGOHUDX=1",
                   "RS_NATIVE_HOME=/home/p/.local/share/rs-rearmed",
+                  "RS_STEMS_GPU=shared",
+                  "XDG_CACHE_HOME=/home/p/.cache",
+                  "VK_DRIVER_FILES=/x.json",
+                  "CUDA_VISIBLE_DEVICES=0",
                   NULL};
   char **e = stems_helper_env(game, 1);
   CHECK(e != NULL);
@@ -104,6 +108,7 @@ int main(void) {
   CHECK(named(e, "ENABLE_VK_LAYER_VALVE_steam_overlay_1") == 0 && named(e, "OBS_VKCAPTURE") == 0);
   CHECK(named(e, "ENABLE_VKBASALT") == 0);
   CHECK(named(e, "VK_INSTANCE_LAYERS") == 0 && named(e, "VK_LOADER_LAYERS_ENABLE") == 0);
+  for (size_t l = 0; l < STEMS_NNAMES; l++) CHECK(named(e, STEMS_LAYER_NAMES[l]) == 0);
   for (size_t l = 0; l < STEMS_NLAYERS; l++) {  // each layer's switch, once, set to turn it off
     char off[128];
     snprintf(off, sizeof off, "%s=1", STEMS_LAYERS[l][1]);
@@ -114,13 +119,16 @@ int main(void) {
   CHECK(count(e, "__NV_PRIME_RENDER_OFFLOAD=1") == 1 && count(e, "VK_LOADER_DEBUG=error") == 1);
   CHECK(count(e, "MANGOHUD_CONFIG=read_cfg,gpu_stats=0") == 1 && count(e, "MANGOHUDX=1") == 1);
   CHECK(count(e, "RS_NATIVE_HOME=/home/p/.local/share/rs-rearmed") == 1);
+  CHECK(count(e, "RS_STEMS_GPU=shared") == 1 && count(e, "XDG_CACHE_HOME=/home/p/.cache") == 1);
+  CHECK(count(e, "VK_DRIVER_FILES=/x.json") == 1 && count(e, "CUDA_VISIBLE_DEVICES=0") == 1);
   int n = 0;
   while (e && e[n]) n++;
-  CHECK(n == 9 + (int)STEMS_NLAYERS);  // the 9 kept and the switches
+  CHECK(n == 13 + (int)STEMS_NLAYERS);  // the 13 kept and the switches
   stems_env_free(e);
   // the Mac's: the layers are Linux's, and its environment keeps them as they are
   e = stems_helper_env(game, 0);
   CHECK(e != NULL && count(e, "MANGOHUD=1") == 1 && count(e, "DISABLE_MANGOHUD=0") == 1);
+  CHECK(count(e, "VK_INSTANCE_LAYERS=VK_LAYER_MESA_overlay") == 1 && count(e, "RS_STEMS_GPU=shared") == 1);
   CHECK(named(e, "LD_PRELOAD") == 0 && named(e, "RS_KEY_FIFO") == 0 && named(e, "DISABLE_VKBASALT") == 0);
   CHECK(count(e, "DYLD_INSERT_LIBRARIES=/y/libnetguard.dylib") == 1);
   stems_env_free(e);
@@ -128,5 +136,22 @@ int main(void) {
   e = stems_helper_env(plain, 1);
   CHECK(e != NULL && named(e, "DYLD_INSERT_LIBRARIES") == 0 && count(e, "PATH=/usr/bin") == 1);
   stems_env_free(e);
+  // the helper's own, however it was started (stems_linux.c's platform_init): the same layers off, the same names gone
+  setenv("MANGOHUD", "1", 1);
+  setenv("DISABLE_MANGOHUD", "0", 1);
+  setenv("OBS_VKCAPTURE", "1", 1);
+  setenv("VK_INSTANCE_LAYERS", "VK_LAYER_MANGOHUD_overlay_x86_64", 1);
+  setenv("VK_LOADER_LAYERS_ENABLE", "*mangohud*", 1);
+  setenv("RS_STEMS_GPU", "shared", 1);
+  setenv("VK_DRIVER_FILES", "/x.json", 1);
+  stems_layers_off();
+  CHECK(!getenv("MANGOHUD") && !getenv("OBS_VKCAPTURE"));
+  CHECK(!getenv("VK_INSTANCE_LAYERS") && !getenv("VK_LOADER_LAYERS_ENABLE"));
+  for (size_t l = 0; l < STEMS_NLAYERS; l++) {
+    const char *off = getenv(STEMS_LAYERS[l][1]);
+    CHECK(off && !strcmp(off, "1") && !getenv(STEMS_LAYERS[l][0]));
+  }
+  CHECK(getenv("RS_STEMS_GPU") && !strcmp(getenv("RS_STEMS_GPU"), "shared"));
+  CHECK(getenv("VK_DRIVER_FILES") && !strcmp(getenv("VK_DRIVER_FILES"), "/x.json"));
   return check_done("stems");
 }

@@ -1,5 +1,5 @@
 // What Song Stems' helper is started with, without the game (tests/test_stems.c): the game's environment, less what
-// isn't the helper's. The helper (stems/stems_linux.c) turns the same layers off for itself too.
+// isn't the helper's. The helper (stems/stems_linux.c) turns the same layers off for itself too (stems_layers_off).
 #ifndef STEMS_ENV_H
 #define STEMS_ENV_H
 #include <stdlib.h>
@@ -8,11 +8,11 @@
 // Vulkan's implicit layers for a program's window and frames: overlays (MangoHud's, Steam's), capture (OBS's),
 // post-processing (vkBasalt), presentation (gamescope's, the low-latency layer) and Steam's recorder of a game's
 // pipelines. A layer goes into any program that starts Vulkan while the variable that turns it on is set (the first
-// name; MANGOHUD=1, which `mangohud` sets for the game, is one), and never while its switch to turn it off is (the
-// second), as the layers' manifests have them. The helper draws nothing, and in it MangoHud's started a thread of its
-// own that crashed it as it ended. Vulkan's other implicit layers are left as they are: those that come with a GPU's
-// driver (NVIDIA's orders the GPUs, which the helper's choice of one counts on), and Mesa's device-select layer, which
-// the helper turns off for itself (stems_linux.c).
+// name; MANGOHUD=1, which `mangohud` sets for the game, is one), and not while its switch to turn it off is (the
+// second), as the layers' manifests have them, unless it is named to load (below). The helper draws nothing, and in it
+// MangoHud's started a thread of its own that crashed it as it ended. Vulkan's other implicit layers are left as they
+// are: those that come with a GPU's driver (NVIDIA's orders the GPUs, which the helper's choice of one counts on), and
+// Mesa's device-select layer, which the helper turns off for itself (stems_linux.c).
 static const char *const STEMS_LAYERS[][2] = {
     {"MANGOHUD", "DISABLE_MANGOHUD"},
     {"ENABLE_VK_LAYER_VALVE_steam_overlay_1", "DISABLE_VK_LAYER_VALVE_steam_overlay_1"},
@@ -23,6 +23,12 @@ static const char *const STEMS_LAYERS[][2] = {
     {"ENABLE_VK_LAYER_VALVE_steam_fossilize_1", "DISABLE_VK_LAYER_VALVE_steam_fossilize_1"},
 };
 #define STEMS_NLAYERS (sizeof STEMS_LAYERS / sizeof *STEMS_LAYERS)
+// And the variables that name layers to load, by name (VK_INSTANCE_LAYERS) or by pattern
+// (VK_LOADER_LAYERS_ENABLE=*mangohud*): the loader loads a layer named in the first with its switch set all the same
+// (MangoHud's with DISABLE_MANGOHUD=1, loader 1.4.350), and a layer that isn't implicit, named in either, has no
+// switch.
+static const char *const STEMS_LAYER_NAMES[] = {"VK_INSTANCE_LAYERS", "VK_LOADER_LAYERS_ENABLE"};
+#define STEMS_NNAMES (sizeof STEMS_LAYER_NAMES / sizeof *STEMS_LAYER_NAMES)
 
 // The variable (NAME=value) is named name
 static inline int stems_env_is(const char *var, const char *name) {
@@ -30,10 +36,19 @@ static inline int stems_env_is(const char *var, const char *name) {
   return !strncmp(var, name, n) && var[n] == '=';
 }
 
+// The variable turns one of the layers above on or off, or names layers to load
+static inline int stems_env_layer(const char *var) {
+  for (size_t l = 0; l < STEMS_NLAYERS; l++)
+    if (stems_env_is(var, STEMS_LAYERS[l][0]) || stems_env_is(var, STEMS_LAYERS[l][1])) return 1;
+  for (size_t l = 0; l < STEMS_NNAMES; l++)
+    if (stems_env_is(var, STEMS_LAYER_NAMES[l])) return 1;
+  return 0;
+}
+
 // The helper's environment: env, less RS_KEY_FIFO (a test's key injector would take the game's keys), LD_PRELOAD (a
 // launcher's overlay, a test's injector) and of DYLD_INSERT_LIBRARIES all but the network guard. With no_layers
-// (Linux), also none of the layers above: their variables left out and their switches set, and no layer named
-// (VK_INSTANCE_LAYERS, VK_LOADER_LAYERS_ENABLE). A new array of new strings, for posix_spawn; NULL out of memory.
+// (Linux), also none of the layers above: their variables left out and their switches set, and no layer named. A new
+// array of new strings, for posix_spawn; NULL out of memory.
 static inline char **stems_helper_env(char *const *env, int no_layers) {
   size_t n = 0;
   while (env[n]) n++;
@@ -58,12 +73,7 @@ static inline char **stems_helper_env(char *const *env, int no_layers) {
       }
       continue;
     }
-    if (no_layers) {
-      int layer = stems_env_is(v, "VK_INSTANCE_LAYERS") || stems_env_is(v, "VK_LOADER_LAYERS_ENABLE");
-      for (size_t l = 0; l < STEMS_NLAYERS && !layer; l++)
-        layer = stems_env_is(v, STEMS_LAYERS[l][0]) || stems_env_is(v, STEMS_LAYERS[l][1]);
-      if (layer) continue;
-    }
+    if (no_layers && stems_env_layer(v)) continue;
     if ((out[k] = strdup(v))) k++;
   }
   for (size_t l = 0; no_layers && l < STEMS_NLAYERS; l++) {
@@ -81,5 +91,16 @@ static inline char **stems_helper_env(char *const *env, int no_layers) {
 static inline void stems_env_free(char **env) {
   for (char **p = env; p && *p; p++) free(*p);
   free(env);
+}
+
+// The same for the helper's own environment, however it was started (stems_linux.c's platform_init): the layers'
+// variables taken out and their switches set, and no layer named. Before any thread, as setenv and unsetenv must be,
+// and before Vulkan is opened, which reads them.
+static inline void stems_layers_off(void) {
+  for (size_t l = 0; l < STEMS_NLAYERS; l++) {
+    unsetenv(STEMS_LAYERS[l][0]);
+    setenv(STEMS_LAYERS[l][1], "1", 1);
+  }
+  for (size_t l = 0; l < STEMS_NNAMES; l++) unsetenv(STEMS_LAYER_NAMES[l]);
 }
 #endif
