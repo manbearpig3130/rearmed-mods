@@ -11,7 +11,7 @@ struct ModSettings: View {
         "ForceReEnumeration", "ForceProfileLoad", "UseCustomNSPTimer", "RRSpeedAboveOneHundred", "VolumeControl",
         "AllowRewind", "AllowLooping", "OverrideInputVolumeEnabled", "ToneHost", "SongStems", "PitchShifter", "SecondaryMonitor",
         "BackupProfile", "GuitarSpeak", "MoreSongLists", "CustomSongListTitles", "CustomTunings", "DefaultTones",
-        "CustomStringColors", "SeparateNoteColors", "CustomHighwayColors", "SevenString", "NashvilleNumbers",
+        "CustomStringColors", "SeparateNoteColors", "CustomHighwayColors", "SevenString", "PlainPackages", "NashvilleNumbers",
     ]
 
     var body: some View {
@@ -81,6 +81,7 @@ struct ModSettings: View {
         case "SeparateNoteColors": StringColorGrid(prefix: "note")
         case "CustomHighwayColors": HighwayColorSettings()
         case "SevenString": SevenStringSettings()
+        case "PlainPackages": PlainPackagesSettings()
         default: EmptyView()
         }
     }
@@ -768,6 +769,20 @@ private struct HighwayColorSettings: View {
         Text("A color left at Game's stays the game's. Numbered and unnumbered lanes go together: set both.")
             .font(.caption)
             .foregroundStyle(.secondary)
+    }
+}
+
+// Plain Packages' settings: whether PC archives are read
+private struct PlainPackagesSettings: View {
+    @EnvironmentObject var store: SettingsStore
+
+    var body: some View {
+        Toggle("Read unencrypted PC archives",
+               isOn: store.toggle(ModToggle(label: "", key: "PlainPackagesPC", help: "")))
+        Text("Unencrypted PC archives (_p.psarc), such as RS Extended Range's 7- and 8-string charts, load without conversion. Learn & Play reads them already. From the game's next start.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 

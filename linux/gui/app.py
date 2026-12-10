@@ -1158,6 +1158,9 @@ class App(Gtk.Window):
             g.attach(self.color_cell(catalog.HIGHWAY_COLORS_SECTION, key, "808080"), 1, i, 1, 1)
         return [g, caption(captions.HIGHWAY)]
 
+    def settings_PlainPackages(self):
+        return [self.toggle_check("Read unencrypted PC archives", "PlainPackagesPC"), caption(captions.PLAIN_PC)]
+
     def settings_SevenString(self):
         seven, store = catalog.SEVEN_STRING, self.store
         on_off = lambda key: store.value(seven, key).lower() != "off"                       # on unless it says off

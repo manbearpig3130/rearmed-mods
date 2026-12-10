@@ -14,10 +14,15 @@
 //                  decrypted
 // RS Re-ARMed skips the song file's signature check itself (unless RS_MODS_BYPASS=0): a plain song file is unsigned.
 // Other archives and song files load as before.
+//
+// PC archives (PlainPackagesPC, on by default): the game on the Mac and on Linux lists Mac archives (*_m.psarc) only.
+// With Plain Packages on, a plain PC archive (*_p.psarc) is also served as the Mac archive RS Convert would make of it,
+// through RS Re-ARMed's file layer (plain_pc_files.h). Learn & Play reads PC archives as they are.
 #include <dlfcn.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "plain_pc_files.h"
 #include "rsmods.h"
 
 #define PLAIN_GROUP "plain_packages"
@@ -59,6 +64,20 @@ static void sng_decrypt(rc_mid_frame *f, void *user) {
   f->go = g_done;
 }
 
+// PlainPackagesPC: the file provider, where the game reads Mac archives only
+static void pc_start(void) {
+  if (!strcmp(rc_target(), "win-x86")) return;
+  rsm_ini_poll();
+  if (!rsm_on("PlainPackagesPC")) return;
+  int (*provide)(const rc_file_provider *) = (int (*)(const rc_file_provider *))dlsym(RTLD_DEFAULT, "rc_file_provide");
+  if (!provide)
+    rsm_log("plain packages: this RS Re-ARMed has no file layer: PC archives aren't read");
+  else if (plain_pc_provide(provide))
+    rsm_log("plain packages: RS Re-ARMed takes no more file providers: PC archives aren't read");
+  else
+    rsm_log("plain packages: unencrypted PC archives (_p.psarc) are read as Mac ones");
+}
+
 // Switches Plain Packages on, once: from its own switch, or from Seven-String Guitar's native charts (plain archives
 // by definition), whichever constructor runs first. 0 when it is on.
 int plain_packages_start(const char *by) {
@@ -88,6 +107,7 @@ int plain_packages_start(const char *by) {
     rsm_log("plain packages: on, but RS_MODS_BYPASS=%s checks song files' signatures: plain ones are refused", bypass);
   else
     rsm_log("plain packages: on%s%s", by ? " for " : "", by ? by : "");
+  pc_start();
   return 0;
 }
 

@@ -57,6 +57,12 @@ $cc "$here/tests/test_seven_chmatch.c" -o "$out/test_seven_chmatch"
 $cc "$here/tests/test_song_key.c" "$here/src/song_harmony.c" "$here/src/song_key.c" "$here/src/song_sng.c" "$here/src/rsmods_tuning.c" "$here/src/seven_native_core.c" -lz -o "$out/test_song_key"
 # the two real RS Extended Range packages, from $RSXR_FIXTURES or ~/Downloads (skipped when absent)
 $cc "$here/tests/test_seven_fixtures.c" "$here/src/song_harmony.c" "$here/src/song_key.c" "$here/src/song_sng.c" "$here/src/rsmods_tuning.c" "$here/src/seven_native_core.c" -lz -o "$out/test_seven_fixtures"
+# Plain Packages' PC archives, through the file layer; the Obscura chart's PC archive against RS Convert's Mac one from
+# $RSXR_FIXTURES or ~/Downloads (skipped when absent)
+# (on Linux the provider is called as the layer calls it: tests/rc_file.c is the Mac's)
+plain_layer="$here/tests/rc_file.c"
+[ $mac = 1 ] || plain_layer=-DNO_LAYER
+$cc "$here/tests/test_plain_pc.c" "$here/src/plain_pc.c" "$here/src/plain_pc_files.c" $plain_layer -lz -o "$out/test_plain_pc"
 $cc "$here/tests/test_seven_native.c" -o "$out/test_seven_native"
 $cc -DGUEST32 "$here/tests/test_seven_native.c" -o "$out/test_seven_native32"
 $cc "$here/tests/test_seven_pitch.c" -o "$out/test_seven_pitch"
@@ -106,6 +112,7 @@ for n in seven_bass seven_spacing seven_arrangements seven_colours seven_headsto
 "$out/test_seven_native"
 "$out/test_seven_native32"
 "$out/test_seven_fixtures"
+"$out/test_plain_pc"
 "$out/test_seven_grid_math"
 "$out/test_seven_barre"
 "$out/test_seven_chmatch"

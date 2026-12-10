@@ -41,7 +41,8 @@ not made or endorsed by the RSMods team, and not affiliated with Ubisoft. Rocksm
   isn't there), on the Mac the RS Re-ARMed after 1.18.1. Prevent Buggy Tones and Custom Song List Titles need 1.11.0
   too, for its hook points on the tone change and a song list's name.
 - Seven-String Guitar, Plain Packages and Nashville Numbers need RS Re-ARMed's edits and mid points: in Learn & Play
-  from 1.12.0, on the Mac from 1.13.0; with an older one they stay off. RS Extended Range's native charts, 8-string
+  from 1.12.0, on the Mac from 1.13.0; with an older one they stay off. Plain Packages' PC archives also need RS
+  Re-ARMed's file layer (1.14.0). RS Extended Range's native charts, 8-string
   guitars, 5/6-string bass, local co-op and the spacing keys need RS Re-ARMed 1.21.0: with 1.20.0 or older those
   parts stay off and the log names what is missing. Extended tones (Tone_E to Tone_Z) need RS Re-ARMed 1.22.0,
   released with this library. That RS Re-ARMed moved the
@@ -569,7 +570,7 @@ What each mod does, its settings, and how it differs from RSMods on Windows.
     points `seven_native_psarc`, `seven_native_json` and `seven_native_sng`; without them native packages aren't
     listed. The mods' own readers (song lists, the key finder, Extended Range, Tone Host, Song Stems) read them too, and
     the form Song Bridge serves a native package in (its table and charts encrypted). On the Mac the game lists
-    `*_m.psarc` only, so a native package needs that name there.
+    `*_m.psarc` only: an unencrypted PC package is read there as its Mac version by Plain Packages' PC archives.
   * Extended tones: a chart whose manifest names more tones than the game's five (Base, A to D), up to
     `Tone_E` to `Tone_Z`, changes to them where its tone changes say so. For such an arrangement the mod plays every
     change itself, the stock four too, through the game's own tone apply, and again where the game sets the tone
@@ -610,10 +611,12 @@ What each mod does, its settings, and how it differs from RSMods on Windows.
     a six-string song and the chart again in one run, and a bass arrangement, with no fault: seven strings, the low B's
     lane and notes, chord frames over the low B, the seven-peg headstock, B STANDARD 7STR in the tuner. Played with a
     guitar the same day: it works; the tuner's reading of the low B and a seven-row chord diagram were not checked
-    one by one. A chart published for Windows (`_p.psarc`) has to be converted to a Mac archive (`_m.psarc`:
-    the song files' and audio's folders, and a stock package's song files encrypted with the Mac's key) before the Mac
-    game lists it; RS Re-ARMed and these mods have no converter for that. A native package keeps its charts plain
-    (`_rsxr_m.psarc`, the magic `PSXR` kept): rocksmithconvert 3.1.0 converts one so.
+    one by one. The Mac game lists Mac archives (`_m.psarc`) only. A chart published for Windows (`_p.psarc`) that
+    isn't encrypted, as RS Extended Range's native packages aren't, is read as its Mac version by Plain Packages' PC
+    archives (on by default); an encrypted one has to be converted first (the song files' and audio's folders, and the
+    song files encrypted with the Mac's key), which these mods don't do. rocksmithconvert 3.1.0 converts a native
+    package to a Mac one that keeps its charts plain (`_rsxr_m.psarc`, the magic `PSXR` kept), the same files as the
+    PC archives read.
   * Different: all or nothing, as in rs7string: a part that can't start leaves the guitar with six strings, and the log
     says why. rs7string's switches for its other code paths aren't here; its defaults are the behaviour. On the Mac the
     game's list of a chord's expected notes keeps six entries, where Learn & Play's holds eight: a chord of seven or eight
@@ -646,11 +649,21 @@ What each mod does, its settings, and how it differs from RSMods on Windows.
   * Unencrypted song archives, as DotCharter writes its 7-string charts, load as the encrypted ones do: an archive
     whose table of contents isn't encrypted, and song files that are compressed but not encrypted. Other archives and
     song files load as before.
-  * `PlainPackages`, from the next start
+  * `PlainPackages`, from the next start; `PlainPackagesPC`, from the next start
   * After rs7string's plain archive loading: in Learn & Play from RS Re-ARMed 1.12.0, on the Mac from 1.13.0. A plain song file has no signature: RS Re-ARMed skips the check (unless `RS_MODS_BYPASS=0`). Checked in Learn &
     Play with an unencrypted copy of the Ave Mujica chart, which plays as the encrypted one does. On the Mac it is on in
-    the runs above, which loaded an encrypted Mac copy of the chart; an unencrypted Mac archive hasn't been run yet. The
-    Mac game reads Mac archives only, so a Windows one has to be converted first (see Seven-String Guitar).
+    the runs above, which loaded an encrypted Mac copy of the chart; an unencrypted Mac archive hasn't been run yet.
+  * PC archives (`PlainPackagesPC`, on by default; the Mac and Linux editions): their game reads Mac archives
+    (`*_m.psarc`) only. With Plain Packages on, an unencrypted PC archive (`*_p.psarc`, its table of contents and its
+    song files not encrypted, as RS Extended Range's 7- and 8-string charts come) is listed beside it as its Mac
+    version, `*_m.psarc`, which reads as the archive rocksmithconvert 3.1.0 makes of it: the song files' and the
+    audio's folders and the aggregate graph changed to the Mac's, every other file read from the PC archive as it is.
+    Nothing is written to disk. A real Mac archive of that name wins, an encrypted PC archive is left as it is (Song
+    Bridge reads those on the Mac), and the PC archive is left out of the folder's listing, so the mods' own readers
+    find the song once. Needs RS Re-ARMed's file layer (1.14.0). Learn & Play reads PC archives as they are. Checked on
+    Linux (2026-12-10, a scripted run): RS Extended Range's Obscura chart, as its PC archive alone, is listed in Learn
+    a Song (A STANDARD 7STR, its three arrangements' manifests rewritten by Seven-String Guitar); the Mac archive made
+    of it has the same files as rocksmithconvert's, which the tests compare. Not played yet.
   * Off, an unencrypted archive may stop the game once a profile is chosen (as in rs7string's tests).
 
 The hiding mods (loft, headstock, skyline, lyrics, frets, inlays, lane markers) find what they hide in the game's
@@ -739,6 +752,8 @@ src/rsmods_overlay.c     text over the game
 src/rsmods_scene.c       the scene graph and render steps: finding and hiding by name, the dump
 src/rsmods_tuning.c, .h  PSARC archives, the manifests' tunings, the Extended Range rule (no game: tested as is)
 src/rsmods_files.c, .h   files as the game finds them: RS Re-ARMed's file layer, with the archives another mod serves
+src/plain_pc.c, .h       a plain PC archive as the Mac one: its table, names and graph (no game: tested as is)
+src/plain_pc_files.c, .h Plain Packages' PC archives served through RS Re-ARMed's file layer (no game: tested as is)
 src/rsmods_game_note.c   the note the game hears, from its pitch detection
 src/rsmods_note_stats.c  the player's note counts and the grey-note time
 src/rsmods_profiles.c    the save folder and LocalProfiles.json
@@ -788,7 +803,10 @@ in the test with a key of its own, the profile list and the backups, the song li
 either game's pointers, LZMA and a 7z archive made by liblzma (`tests/make_7z_vectors.py` makes them again) and written
 again, archives laid out in the test for a folder without a file and counts the reader refuses, the tuning,
 localization and tone edits, a tone key the file has many times, Song Stems' index of the song archives with one that
-only a file provider serves, through RS Re-ARMed's own `rc_file.c`, and without the file layer, a song's names from
+only a file provider serves, through RS Re-ARMed's own `rc_file.c`, and without the file layer, a plain PC archive read
+as its Mac version (made in the test, and RS Extended Range's Obscura chart against rocksmithconvert's Mac archive of
+it from `$RSXR_FIXTURES` or `~/Downloads`, skipped when they aren't there) and served in a folder, through `rc_file.c`
+(on Linux called as the layer calls it), a song's names from
 a manifest and from an archive, Discord's activity and a conversation with a socket that answers as Discord does,
 the shifter behind Pitch Shifter: that it shifts by what it is asked, down, up (a high note a long way up too), by the part of a semitone an A of 428 Hz is, and from one to the other just after a note
 started, takes its lag back at a hammered-on note from a quiet guitar as from a loud one, keeps a high note's lag within

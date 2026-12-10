@@ -338,7 +338,7 @@ enum Catalog {
             "ExtendedRange": "off", "ExtendedRangeDropTuning": "off", "ExtendedRangeFixBassTuning": "off",
             "ShowCurrentNoteOnScreen": "off", "NashvilleNumbers": "off", "GuitarSpeak": "off", "PreventMidSongPause": "off", "FixBrokenTones": "off",
             "DisplayCurrentAccuracy": "off", "CustomSongListTitles": "off", "CustomTunings": "off", "DefaultTones": "off",
-            "MoreSongLists": "off", "SevenString": "off", "PlainPackages": "off",
+            "MoreSongLists": "off", "SevenString": "off", "PlainPackages": "off", "PlainPackagesPC": "on",
         ],
         Section.sevenString: [
             "string6_N": "", "string6_CB": "", "ExtendedRangeColor": "on", "ChordWideMisses": "2", "TuningNames": "on",

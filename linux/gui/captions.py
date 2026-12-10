@@ -40,6 +40,8 @@ SEVEN_STRING = ("For 7- and 8-string charts, such as DotCharter's, and 5- and 6-
                 "Six-string songs and four-string bass stay as the game has them. Colors and the tuner switch change while the "
                 "game runs, a spacing with the next instrument the game builds; the rest from the next start. Native packages "
                 "(_rsxr_p.psarc) switch Plain Packages on themselves; DotCharter's older unencrypted charts need it on.")
+PLAIN_PC = ("Unencrypted PC archives (_p.psarc), such as RS Extended Range's 7- and 8-string charts, load without "
+            "conversion. Learn & Play reads them already. From the game's next start.")
 KEYBINDINGS_AUDIO = ("Each volume key raises its channel; Control + the key lowers it. Hold the mixer key to see every "
                      "channel.")
 
@@ -52,7 +54,7 @@ HIGHWAY = "A color left at Game's stays the game's. Numbered and unnumbered lane
 # Every one of the Mac's
 STEMS_NOT_INSTALLED = "Until it is, the songs stay as they are. Installing the mods installs it too, when this app carries it."
 MACS = (CAMERA, NASHVILLE, EXTENDED_RANGE, PROFILE_LOAD, PITCH_AUTO, PITCH, BACKUPS, GUITAR_SPEAK, MORE_SONG_LISTS,
-        SONG_LIST_TITLES, TUNINGS, TONES_NONE, TONES, SEVEN_STRING, INPUT_VOLUME, SUNLIGHT, HIGHWAY, STEMS_NOT_INSTALLED)
+        SONG_LIST_TITLES, TUNINGS, TONES_NONE, TONES, SEVEN_STRING, PLAIN_PC, INPUT_VOLUME, SUNLIGHT, HIGHWAY, STEMS_NOT_INSTALLED)
 
 # Linux's own
 # Song Stems installed: the Mac's, but for how soon a song is ready (on the CPU, not a few seconds before it starts)

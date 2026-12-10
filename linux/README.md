@@ -113,4 +113,6 @@ playing.
 Played on an Arch desktop (x86-64, NVIDIA's driver): a seven-string chart from RS Extended Range, converted from its
 PC archive (`_rsxr_p.psarc`) to the Mac's (`_rsxr_m.psarc`) by RS Convert, is listed and plays with Seven-String
 Guitar and Plain Packages on. The PC archive only renamed does not play: the game reads the Mac's archives, on Linux
-as on the Mac.
+as on the Mac. With Plain Packages' PC archives (`PlainPackagesPC`, on by default) the PC archive itself is listed, as
+its Mac version made while the game reads it: seen in Learn a Song in a scripted run on Bazzite (2026-12-10, A STANDARD
+7STR), not played yet.

@@ -147,6 +147,9 @@ static const char DEFAULT_INI[] =
     "SevenString = off\n"
     "; Unencrypted song archives, as DotCharter writes its charts, load as the encrypted ones do. From the next start.\n"
     "PlainPackages = off\n"
+    "; With PlainPackages on, the Mac and Linux editions read unencrypted PC archives (_p.psarc), as RS Extended Range's\n"
+    "; 7- and 8-string charts come, with no conversion. Learn & Play reads PC archives as they are. From the next start.\n"
+    "PlainPackagesPC = on\n"
     "\n"
     "[Mod Settings]\n"
     "RRSpeedInterval = 2\n"
@@ -513,6 +516,7 @@ static const struct {
     {"Default Tones", "GoneWailin", ""},
     {"Toggle Switches", "SevenString", "off"},
     {"Toggle Switches", "PlainPackages", "off"},
+    {"Toggle Switches", "PlainPackagesPC", "on"},
     {"Seven String", "string6_N", ""},
     {"Seven String", "string6_CB", ""},
     {"Seven String", "ExtendedRangeColor", "on"},
