@@ -135,7 +135,7 @@ find Learn & Play's textures by their hashes: with Custom String Colors, the ren
 for both note ramps, and its texture log (`RS_GL_TEX_LOG`) has the lanes', gutters' and fret numbers' hashes too, none
 of the Mac game's. With no window and no one playing, and no sound (so Override Input Volume found no device to set).
 
-arm64, not on arm64 hardware: `container-build.sh --test aarch64` on the same PC, in an arm64 container emulated by
+arm64, not on arm64 hardware: `container-build.sh aarch64 --test` on the same PC, in an arm64 container emulated by
 qemu-user, passes the same tests (but for two memory reads qemu-user can't make) and makes the arm64 AppImage. The
 library links to the same 20 names of the runtime as the x86-64 one, and those and the names it looks up are all
 exported by a development build of RS Re-ARMed's arm64 Learn & Play (or its renderer's library). That program loads no

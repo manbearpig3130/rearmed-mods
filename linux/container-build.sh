@@ -5,7 +5,7 @@
 #   linux/container-build.sh --test  the same after ./test.sh in the container, on a virtual display (Xvfb) so that the
 #                                    settings app's window is tested too, and fails if it can't be made
 #                                    (RSM_WINDOW_TESTS=1; the workflows' way)
-#   linux/container-build.sh [--test] aarch64
+#   linux/container-build.sh aarch64 [--test]
 #                                    the same for arm64, in an arm64 container: build/linux-aarch64/rearmed-mods.so,
 #                                    build/linux-aarch64/Re-ARMed_Mods-<version>-aarch64.AppImage, for Learn & Play on
 #                                    arm64 Linux (the one edition RS Re-ARMed has there)
@@ -18,10 +18,14 @@
 # registered with binfmt_misc: on Fedora the package qemu-user-static), more slowly; appimage.sh is told so
 # (RSM_EMULATED=1), as qemu-user takes an AppImage's appimagetool only without its mark.
 set -eu
-test=0
-[ "${1:-}" != --test ] || { test=1; shift; }
-arch=${1:-x86_64}
-[ $# -le 1 ] || { echo "usage: $0 [--test] [x86_64|aarch64]" >&2; exit 2; }
+test=0 arch=x86_64
+for a in "$@"; do  # (in either order, as songbridge's container-build.sh takes them)
+  case "$a" in
+    --test) test=1 ;;
+    x86_64|aarch64) arch=$a ;;
+    *) echo "usage: $0 [x86_64|aarch64] [--test]" >&2; exit 2 ;;
+  esac
+done
 root=$(cd "$(dirname "$0")/.." && pwd)
 engine=${CONTAINER_ENGINE:-$(command -v podman >/dev/null 2>&1 && echo podman || echo docker)}
 case $arch in
@@ -31,7 +35,6 @@ x86_64) image=rearmed-mods-linux-build platform=linux/amd64 out=build/linux ;;
 # An arm64 one for arm64's, whose build/linux and build/tests are build/linux-aarch64 and build/tests-aarch64 here, so
 # that the two builds are kept side by side
 aarch64) image=rearmed-mods-linux-build-arm64 platform=linux/arm64 out=build/linux-aarch64 ;;
-*) echo "usage: $0 [--test] [x86_64|aarch64]" >&2; exit 2 ;;
 esac
 host=$(uname -m)
 [ "$host" != arm64 ] || host=aarch64  # (a Mac's name for it, whose engine's Linux is arm64)
