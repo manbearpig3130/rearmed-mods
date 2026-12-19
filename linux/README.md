@@ -1,17 +1,19 @@
 # rearmed-mods on Linux
 
-RS Re-ARMed's Linux build (x86-64) runs the Mac game and loads the same mods library, built here from the same
-sources as `rearmed-mods.so`. This folder has what the library takes from macOS and Linux has under another name
-or not at all, and the build.
+RS Re-ARMed's Linux build (x86-64) runs the Mac game, and Learn & Play (the Windows game, translated as on the Mac),
+and both load the same mods library, built here from the same sources as `rearmed-mods.so`: one file, in each
+edition's mods folder, as the Mac's `.dylib` is. This folder has what the library takes from macOS and Linux has
+under another name or not at all, and the build.
 
 It needs RS Re-ARMed's Linux edition, 1.23.0 or later (its first release), which has the mods folder, edit groups,
-mid points and the overlay and render APIs.
+mid points and the overlay and render APIs; Learn & Play needs the RS Re-ARMed after 1.23.0, the first with Learn &
+Play on Linux.
 
 ## Build and install
 
 ```sh
 linux/build.sh              # build/linux/rearmed-mods.so
-linux/build.sh --install    # and copy it to ~/.local/share/rs-rearmed/mods (quit the game first)
+linux/build.sh --install    # and copy it into each edition's mods folder (quit the game first)
 ./test.sh                   # the library's tests, and this folder's
 ```
 
@@ -19,8 +21,13 @@ It needs a C compiler and zlib's headers. With FreeType's and fontconfig's heade
 fontconfig`) the mods' text shows; without them the library is built to draw none. Neither library is linked: they
 are looked for when the first text is drawn, so the mods load on a system without them.
 
-The settings are `RSMods.ini` in the game folder (`~/.local/share/rs-rearmed/game`), written with its defaults at
-the first start; the settings app below edits it. `RS_MODS_LOG=1` puts the library's lines in the game's log.
+`--install` copies it into the mods folder of each edition installed in RS Re-ARMed's home
+(`~/.local/share/rs-rearmed`, or `RS_NATIVE_HOME`): `mods/` for the Mac game, `learn-play/mods/` for Learn & Play.
+
+The settings are `RSMods.ini` in the game folder, one for each edition (`~/.local/share/rs-rearmed/game`, and
+`learn-play/game` for Learn & Play), written with its defaults at the first start; the settings app below edits
+them. `RS_MODS_LOG=1` puts the library's lines in the game's log (`logs/last-run.log`, Learn & Play's in
+`learn-play/logs/`).
 
 ## The settings app
 
@@ -29,12 +36,15 @@ linux/gui/rearmed-mods           # the app
 linux/gui/rearmed-mods --menu    # add it to the desktop's applications menu (--no-menu takes it out)
 ```
 
-Re-ARMed Mods as the Mac has it (`gui/`), for Linux: the same pages, mods, labels, settings and keys, in a window
-of the desktop's own (Python 3 with GTK 3, which a Linux desktop has; nothing to build). It installs the library
-built here into RS Re-ARMed's mods folder, updates or removes it, and edits `RSMods.ini`: every change is saved at
-once, the file's comments and unknown keys are kept, and a change made elsewhere is read back. A key is recorded by
-its place on the keyboard, which is what RS Re-ARMed gives the game. F11 and Alt+Enter are RS Re-ARMed's full-screen
-keys on Linux and never reach the game, so the app doesn't record F11, and shows one already in the file in orange.
+Re-ARMed Mods as the Mac has it (`gui/`), for Linux: the same pages, mods, labels, settings and keys, in a window of
+the desktop's own (Python 3 with GTK 3, which a Linux desktop has; nothing to build). It installs the library built
+here into RS Re-ARMed's mods folders (the Mac game's and Learn & Play's, each one installed), updates or removes it,
+and edits `RSMods.ini`: every change is saved at once, the file's comments and unknown keys are kept, and a change
+made elsewhere is read back. A key is recorded by its place on the keyboard, which is what RS Re-ARMed gives the game.
+F11 and Alt+Enter are RS Re-ARMed's full-screen keys on Linux and never reach the game, so the app doesn't record F11,
+and shows one already in the file in orange. Where Learn & Play is installed, the switch at the bottom left (**Mac
+game**, **Learn & Play**) goes between the two editions' `RSMods.ini`, as on the Mac; with Learn & Play alone, the app
+opens on its folder. Back Up Profiles backs up the profiles of both, each into its own game folder.
 
 ## As an AppImage
 
@@ -60,9 +70,10 @@ the newest one opened. `--no-menu` takes out the entry, the kept copy and its ic
 Swift source, and which mods have settings, and the small print under them, to `ModSettings.swift`: a mod added to the
 Mac app and not here fails a test. The settings themselves (keys, ranges, choices) are written in `gui/app.py` as in
 `ModSettings.swift`, and no test compares them. The Mac app's own tests of the settings file, the store, the library
-and the backups run on the Linux modules too. What differs: one edition (no Learn & Play switch); a mod Linux has not
-got (below) keeps its switch, so that one left on in a file from a Mac can be turned off, says so in its row, and
-shows no settings.
+and the backups run on the Linux modules too. What differs: the Mac game's edition is named **Mac game** on the switch
+(the Mac's says Mac), and with Learn & Play alone the app opens on Learn & Play's folder; a mod Linux has not got
+(below) keeps its switch, so that one left on in a file from a Mac can be turned off, says so in its row, and shows no
+settings.
 
 ## What is here
 
@@ -107,6 +118,14 @@ in, it reads the profiles and writes its backups; a volume key reaches the mod, 
 its line of text over the frame. With Seven-String Guitar and Plain Packages on, their 623 edits are written and 165
 mid points hooked, and the game goes through the title, the profiles and the main menu into Learn a Song's list. All
 of that with no window and no one playing.
+
+Learn & Play, on the same PC, with a development build of the RS Re-ARMed after 1.23.0: the settings app on a home
+with Learn & Play alone opens on its folder, installs the library into `learn-play/mods` and writes its `RSMods.ini`
+(as `build.sh --install` does); the game loads the library (`rearmed-mods 0.22.0 loaded on win-x86, 38 mods`), and
+with Seven-String Guitar and Plain Packages on, their 744 edits are written and 171 mid points hooked (34 more the Mac
+needs are none there). It finds the overlay and render APIs, `rs_picture_grade` and the Darwin layer's Core Audio
+calls, and a volume key reaches the mod, which reads the game's mixer and shows its line over the title screen. With
+no window and no one playing, and no sound (so Override Input Volume found no device to set).
 
 On GitHub the Tests workflow (`.github/workflows/tests.yml`) runs the same tests with Docker, in the container the
 AppImage is built in, with the settings app's window on a virtual display (Xvfb), and they pass there too.
