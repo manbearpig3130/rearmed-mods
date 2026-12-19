@@ -4,7 +4,9 @@
 A sidebar of the mods by what they change, and the keybindings. Each mod is a row with its switch; its settings and
 keys open under it while it is on. It edits RSMods.ini in the game folder (~/.local/share/rs-rearmed/game, or another
 chosen with Change...): every change is saved at once and the mods pick it up while the game runs. The file's comments
-and the keys the app doesn't know are kept; editing the file elsewhere reloads it here.
+and the keys the app doesn't know are kept; editing the file elsewhere reloads it here. Where Learn & Play is installed
+too (its game folder learn-play/game), the footer switches between the two editions, each with its own RSMods.ini, and
+the library is installed into both.
 
     python3 linux/gui/app.py [--game-folder DIR]
 
@@ -281,6 +283,20 @@ class App(Gtk.Window):
         foot = Gtk.Box(spacing=10)
         foot.set_border_width(8)
         foot.set_margin_start(4), foot.set_margin_end(4)
+        # The edition shown, where Learn & Play is installed too: the Mac app's segmented picker, as linked buttons
+        self.editions = Gtk.Box()
+        self.editions.get_style_context().add_class("linked")
+        self.editions.set_tooltip_text("Each edition has its own RSMods.ini.")
+        self.edition_mac = Gtk.RadioButton.new_with_label(None, "Mac game")
+        self.edition_lp = Gtk.RadioButton.new_with_label_from_widget(self.edition_mac, "Learn & Play")
+        for b in (self.edition_mac, self.edition_lp):
+            b.set_mode(False)  # (a button, not a radio's dot)
+            self.editions.pack_start(b, False, False, 0)
+        self.edition_lp.connect("toggled", lambda w: self.edition_chosen(w.get_active()))
+        self.editions.set_no_show_all(True)
+        for c in self.editions.get_children():
+            c.show()
+        foot.pack_start(self.editions, False, False, 0)
         foot.pack_start(Gtk.Image.new_from_icon_name("folder-symbolic", Gtk.IconSize.MENU), False, False, 0)
         self.folder_label = label("", "dim")
         self.folder_label.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
@@ -304,8 +320,24 @@ class App(Gtk.Window):
         path = self.store.game_folder
         self.folder_label.set_text("~" + path[len(home):] if path.startswith(home + os.sep) else path)
         self.show_ini.set_sensitive(self.store.folder_exists)
+        self.draw_editions()
         self.draw_problem_bar()
         return False
+
+    def draw_editions(self):
+        self.editions.set_visible(self.store.has_learn_play)
+        shown = self.edition_lp if self.store.is_learn_play else self.edition_mac
+        if not shown.get_active():
+            was, self.loading = self.loading, True
+            shown.set_active(True)
+            self.loading = was
+
+    def edition_chosen(self, learn_play):
+        if self.loading or learn_play == self.store.is_learn_play:
+            return
+        self.store.show_learn_play(learn_play)
+        self.refresh_library()
+        self.show_page()
 
     def choose_game_folder(self):
         dialog = Gtk.FileChooserNative.new("Choose the RS Re-ARMed game folder (the one with RSMods.ini)", self,

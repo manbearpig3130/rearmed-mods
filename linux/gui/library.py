@@ -1,6 +1,7 @@
 """Installs the mods library the app carries (rearmed-mods.so, built by linux/build.sh) into RS Re-ARMed's mods
-folder, <home>/mods, where RS Re-ARMed loads it at startup. The Mac app's ModsLibrary.swift, for one edition and
-without Song Stems' helper, which is a Mac program.
+folders: <home>/mods for the Mac game, <home>/learn-play/mods for Learn & Play, the same file in both, for each
+edition installed. RS Re-ARMed loads them at startup. The Mac app's ModsLibrary.swift, without Song Stems' helper,
+which is a Mac program.
 """
 import filecmp
 import os
@@ -50,11 +51,18 @@ def is_newer(version, other):
         return False
 
 
+# The programs of RS Re-ARMed on Linux: the Mac game's and Learn & Play's
+PROGRAMS = ("rs-rearmed", "rs2014_lp")
+
+
 def game_running():
-    try:
-        return subprocess.run(["pgrep", "-x", "rs-rearmed"], stdout=subprocess.DEVNULL).returncode == 0
-    except OSError:
-        return False
+    for name in PROGRAMS:
+        try:
+            if subprocess.run(["pgrep", "-x", name], stdout=subprocess.DEVNULL).returncode == 0:
+                return True
+        except OSError:
+            return False
+    return False
 
 
 class ModsLibrary:
@@ -69,31 +77,38 @@ class ModsLibrary:
     def bundled_version(self):
         return version_of(self.bundled) if self.bundled else None
 
-    def installed_path(self):
-        return os.path.join(self.home, "mods", FILE_NAME)
+    def editions(self):
+        """The installed editions' folders, each with its game/ and mods/: the Mac game's, Learn & Play's."""
+        return [e for e in (self.home, os.path.join(self.home, "learn-play")) if os.path.isdir(os.path.join(e, "game"))]
+
+    def installed_path(self, edition=None):
+        return os.path.join(edition or self.home, "mods", FILE_NAME)
 
     def _set_home(self, game_folder):
-        self.home = os.path.dirname(os.path.abspath(game_folder))
+        parent = os.path.dirname(os.path.abspath(game_folder))
+        self.home = os.path.dirname(parent) if os.path.basename(parent) == "learn-play" else parent
 
     def refresh(self, game_folder):
         self.message = None
         self._set_home(game_folder)
-        if not os.path.isdir(os.path.join(self.home, "game")):
+        editions = self.editions()
+        if not editions:
             self.state = (NO_REARMED, None)
             return
         version = self.bundled_version
         if not self.bundled or not version:
             self.state = (NO_BUNDLED, None)
             return
-        installed = self.installed_path()
-        if not os.path.isfile(installed):
+        installed = [p for p in map(self.installed_path, editions) if os.path.isfile(p)]
+        if not installed:
             self.state = (NOT_INSTALLED, None)
-        elif filecmp.cmp(installed, self.bundled, shallow=False):
+        elif len(installed) == len(editions) and all(filecmp.cmp(p, self.bundled, shallow=False) for p in installed):
             self.state = (INSTALLED, version)
         else:
-            have = version_of(installed) or "unknown"
-            # never offered as an update: it would put the older library over the newer
-            self.state = (NEWER_INSTALLED, have) if is_newer(have, version) else (UPDATE_AVAILABLE, have)
+            versions = [version_of(p) or "unknown" for p in installed]
+            # never offered as an update, in any edition: it would put the older library over the newer
+            newer = [v for v in versions if is_newer(v, version)]
+            self.state = (NEWER_INSTALLED, newer[0]) if newer else (UPDATE_AVAILABLE, versions[0])
 
     def install(self, game_folder):
         self._set_home(game_folder)
@@ -102,13 +117,14 @@ class ModsLibrary:
         if self.game_is_running():
             self.message = "Quit RS Re-ARMed first."
             return
-        target = self.installed_path()
         try:
-            os.makedirs(os.path.dirname(target), exist_ok=True)
-            # a new file renamed over the old one, never a loaded library overwritten in place
-            shutil.copyfile(self.bundled, target + ".new")
-            os.chmod(target + ".new", 0o755)
-            os.replace(target + ".new", target)
+            for edition in self.editions():
+                target = self.installed_path(edition)
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                # a new file renamed over the old one, never a loaded library overwritten in place
+                shutil.copyfile(self.bundled, target + ".new")
+                os.chmod(target + ".new", 0o755)
+                os.replace(target + ".new", target)
             result = "Installed. Start RS Re-ARMed to use the mods."
         except OSError as e:
             result = "Install failed: %s" % (e.strerror or e)
@@ -121,8 +137,9 @@ class ModsLibrary:
             self.message = "Quit RS Re-ARMed first."
             return
         try:
-            if os.path.exists(self.installed_path()):
-                os.remove(self.installed_path())
+            for edition in self.editions():
+                if os.path.exists(self.installed_path(edition)):
+                    os.remove(self.installed_path(edition))
             result = "Removed. RS Re-ARMed starts without the mods."
         except OSError as e:
             result = "Remove failed: %s" % (e.strerror or e)
@@ -140,7 +157,8 @@ class ModsLibrary:
     def detail(self):
         name, v = self.state
         return {NO_REARMED: "Install RS Re-ARMed first; the mods run in it. (Or choose its game folder below.)",
-                NOT_INSTALLED: "Install them into RS Re-ARMed's mods folder. The settings below work either way.",
+                NOT_INSTALLED: "Install them into RS Re-ARMed's mods folder%s. The settings below work either way."
+                % ("s" if len(self.editions()) > 1 else ""),
                 INSTALLED: "RS Re-ARMed loads them at startup. Settings take effect while the game runs.",
                 NEWER_INSTALLED: "That's newer than this app's %s, so the app leaves it in place." % (self.bundled_version or ""),
                 UPDATE_AVAILABLE: "Installed: %s. Update to this app's version." % v,

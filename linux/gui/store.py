@@ -1,6 +1,7 @@
 """RSMods.ini in the game folder. Every change is saved at once, as in the Windows GUI; the mods pick it up while
 the game runs. Changes made elsewhere (a text editor, the game writing its default file) are read back. The Mac
-app's SettingsStore.swift, without what is the Mac's (Learn & Play's folder, Tone Host, Song Stems).
+app's SettingsStore.swift, without what is the Mac's (Tone Host, Song Stems). Each edition of RS Re-ARMed has its own
+game folder and RSMods.ini: the Mac game's in <home>/game, Learn & Play's in <home>/learn-play/game.
 """
 import math
 import os
@@ -21,7 +22,10 @@ def default_home():
 
 
 def default_game_folder():
-    return os.path.join(default_home(), "game")
+    """The Mac game's folder; Learn & Play's when only Learn & Play is installed (Steam sells the Mac game no more)."""
+    home = default_home()
+    mac, learn_play = os.path.join(home, "game"), os.path.join(home, "learn-play", "game")
+    return learn_play if not os.path.isdir(mac) and os.path.isdir(learn_play) else mac
 
 
 def prefs_path():
@@ -179,24 +183,26 @@ class SettingsStore:
         return os.path.join(self.game_folder, backups.ROOT_NAME)
 
     def back_up_profiles(self, even_if_off=False, done=None):
-        """Backs up the profiles off the main thread: when the app opens with Backup Profile on, and with Back Up
-        Now. DONE(status) is called on that thread when it is over."""
+        """Backs up the profiles of both editions (each into its own game folder) off the main thread: when the app
+        opens with Backup Profile on, and with Back Up Now. DONE(status) is called on that thread when it is over."""
         if not even_if_off and not self.is_on("BackupProfile"):
             return
         try:
             keep = int(self.value(catalog.GUI_SETTINGS, "NumberOfBackups"))
         except ValueError:
             keep = 50
-        folder = os.path.join(self.home, "game")
+        folders = [f for f in (os.path.join(self.home, "game"), self.learn_play_folder) if os.path.isdir(f)]
 
         def work():
-            failed = []
-            made = backups.back_up(folder, keep, failed=failed) if os.path.isdir(folder) else []
+            failed, made = [], []
+            for folder in folders:
+                made += backups.back_up(folder, keep, failed=failed)
+            found = any(backups.save_folders(backups.steam_folder_of(f)) for f in folders)
             if failed:
                 status = "Couldn't back up the profiles: %s" % failed[0]
             elif made:
                 status = "Backed up the profiles (%d save folder%s)" % (len(made), "" if len(made) == 1 else "s")
-            elif not os.path.isdir(folder) or not backups.save_folders(backups.steam_folder_of(folder)):
+            elif not found:
                 status = "No profiles found to back up"
             else:
                 status = "The profiles haven't changed since their last backup"
@@ -207,8 +213,25 @@ class SettingsStore:
     # --- the game folder ---
     @property
     def home(self):
-        """RS Re-ARMed's folder: the game is in its game/."""
-        return os.path.dirname(self.game_folder)
+        """RS Re-ARMed's folder: the Mac game is in its game/, Learn & Play in its learn-play/game/."""
+        parent = os.path.dirname(self.game_folder)
+        return os.path.dirname(parent) if os.path.basename(parent) == "learn-play" else parent
+
+    @property
+    def learn_play_folder(self):
+        return os.path.join(self.home, "learn-play", "game")
+
+    @property
+    def is_learn_play(self):
+        return os.path.basename(os.path.dirname(self.game_folder)) == "learn-play"
+
+    @property
+    def has_learn_play(self):
+        return os.path.isdir(self.learn_play_folder)
+
+    def show_learn_play(self, on):
+        """The edition shown: Learn & Play's game folder, or the Mac game's."""
+        self.use(self.learn_play_folder if on else os.path.join(self.home, "game"))
 
     def use(self, folder):
         self.game_folder = os.path.abspath(folder)

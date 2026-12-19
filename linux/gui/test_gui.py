@@ -26,6 +26,7 @@ import catalog  # noqa: E402
 import keys  # noqa: E402
 import library  # noqa: E402
 from ini import IniDocument  # noqa: E402
+import store as store_module  # noqa: E402
 from store import Prefs, SettingsStore  # noqa: E402
 
 SWIFT = os.path.join(HERE, "..", "..", "gui", "Sources", "RSModsMac")
@@ -406,6 +407,47 @@ class TheStore(Folders):
         self.assertEqual(SettingsStore(None, Prefs(self.prefs.path)).game_folder, self.game)  # remembered
         self.assertEqual(st.home, self.home)
 
+    def test_editions(self):
+        lp = os.path.join(self.home, "learn-play", "game")
+        self.assertFalse(self.store().has_learn_play)
+        os.makedirs(lp)
+        st = self.store()
+        self.assertTrue(st.has_learn_play)
+        self.assertFalse(st.is_learn_play)
+        st.show_learn_play(True)
+        self.assertEqual((st.game_folder, st.is_learn_play, st.home), (lp, True, self.home))
+        self.assertEqual(st.ini_path, os.path.join(lp, "RSMods.ini"))  # each edition its own
+        self.assertEqual(SettingsStore(None, Prefs(self.prefs.path)).game_folder, lp)  # remembered
+        st.show_learn_play(False)
+        self.assertEqual((st.game_folder, st.is_learn_play), (self.game, False))
+
+    def test_learn_play_alone_is_the_folder_shown_first(self):
+        old = os.environ.get("RS_NATIVE_HOME")
+        self.addCleanup(lambda: os.environ.__setitem__("RS_NATIVE_HOME", old) if old is not None
+                        else os.environ.pop("RS_NATIVE_HOME", None))
+        os.environ["RS_NATIVE_HOME"] = self.home
+        self.assertEqual(store_module.default_game_folder(), self.game)
+        os.makedirs(os.path.join(self.home, "learn-play", "game"))
+        self.assertEqual(store_module.default_game_folder(), self.game)  # both: the Mac game's
+        os.rmdir(self.game)
+        self.assertEqual(store_module.default_game_folder(), os.path.join(self.home, "learn-play", "game"))
+
+    def test_the_profiles_of_both_editions_are_backed_up(self):
+        lp = os.path.join(self.home, "learn-play", "game")
+        for edition, account in ((self.home, "123"), (os.path.dirname(lp), "456")):
+            remote = os.path.join(edition, "steam", account, "221680", "remote")
+            os.makedirs(remote)
+            with open(os.path.join(remote, "LocalProfiles.json"), "w") as f:
+                f.write("list")
+        os.makedirs(lp, exist_ok=True)
+        out, done = [], threading.Event()
+        SettingsStore(lp, self.prefs).back_up_profiles(even_if_off=True, done=lambda s: (out.append(s), done.set()))
+        self.assertTrue(done.wait(30))
+        self.assertEqual(out[0], "Backed up the profiles (2 save folders)")
+        # each into its own game folder
+        self.assertTrue(os.path.isdir(os.path.join(self.game, backups.ROOT_NAME, "123", backups.TIER_NAME)))
+        self.assertTrue(os.path.isdir(os.path.join(lp, backups.ROOT_NAME, "456", backups.TIER_NAME)))
+
     def test_the_tones_the_library_listed(self):
         st = self.store("")
         self.assertEqual(st.profile_tones(), [])
@@ -416,7 +458,15 @@ class TheStore(Folders):
 
 
 class TheLibrary(Folders):
-    """The Mac app's ModsLibraryTests, for the one edition Linux has."""
+    """The Mac app's ModsLibraryTests: the Mac game and Learn & Play."""
+
+    def setUp(self):
+        super().setUp()
+        self.lp_game = os.path.join(self.home, "learn-play", "game")
+        os.makedirs(self.lp_game)
+
+    def lp_installed(self):
+        return os.path.join(self.home, "learn-play", "mods", library.FILE_NAME)
 
     def tagged(self, version, name):
         path = os.path.join(self.tmp, name)
@@ -440,29 +490,63 @@ class TheLibrary(Folders):
         lib.refresh(self.game)
         self.assertEqual(lib.state, (library.NO_BUNDLED, None))
 
-    def test_install_and_remove(self):
+    def test_install_and_remove_cover_both_editions(self):
         lib = self.library()
         lib.refresh(self.game)
         self.assertEqual(lib.state, (library.NOT_INSTALLED, None))
+        self.assertEqual(lib.detail(), "Install them into RS Re-ARMed's mods folders. The settings below work either way.")
         lib.install(self.game)
         self.assertEqual(lib.state, (library.INSTALLED, "0.7.0"))
         self.assertEqual(lib.message, "Installed. Start RS Re-ARMed to use the mods.")
-        self.assertTrue(os.access(self.installed(), os.X_OK))
+        self.assertTrue(os.access(self.installed(), os.X_OK) and os.access(self.lp_installed(), os.X_OK))
         self.assertEqual((lib.title(), lib.kind()), ("Mods 0.7.0 installed", "good"))
-        lib.uninstall(self.game)
+        lib.refresh(self.lp_game)
+        self.assertEqual(lib.state, (library.INSTALLED, "0.7.0"))  # the same from Learn & Play's folder
+        lib.uninstall(self.lp_game)
         self.assertEqual(lib.state, (library.NOT_INSTALLED, None))
+        self.assertFalse(os.path.exists(self.installed()) or os.path.exists(self.lp_installed()))
+
+    def test_only_one_edition_installed(self):
+        shutil.rmtree(os.path.dirname(self.lp_game))
+        lib = self.library()
+        lib.install(self.game)
+        self.assertEqual(lib.state, (library.INSTALLED, "0.7.0"))
+        self.assertEqual(lib.detail(), "RS Re-ARMed loads them at startup. Settings take effect while the game runs.")
+        self.assertFalse(os.path.exists(os.path.join(self.home, "learn-play")))
+        lib.uninstall(self.game)
+        os.rmdir(self.game)
+        os.makedirs(self.lp_game)  # Learn & Play alone
+        lib.refresh(self.lp_game)
+        self.assertEqual(lib.detail(), "Install them into RS Re-ARMed's mods folder. The settings below work either way.")
+        lib.install(self.lp_game)
+        self.assertEqual(lib.state, (library.INSTALLED, "0.7.0"))
+        self.assertTrue(os.path.isfile(self.lp_installed()))
         self.assertFalse(os.path.exists(self.installed()))
+
+    def test_an_edition_without_it_is_an_update(self):
+        lib = self.library()
+        lib.install(self.game)
+        os.remove(self.lp_installed())
+        lib.refresh(self.game)
+        self.assertEqual(lib.state, (library.UPDATE_AVAILABLE, "0.7.0"))
 
     def test_an_older_library_is_an_update_and_a_newer_one_never(self):
         lib = self.library()
         os.makedirs(os.path.dirname(self.installed()))
+        os.makedirs(os.path.dirname(self.lp_installed()))
         shutil.copy(self.tagged("0.6.0", "old.so"), self.installed())
+        shutil.copy(self.tagged("0.6.0", "old.so"), self.lp_installed())
         lib.refresh(self.game)
         self.assertEqual(lib.state, (library.UPDATE_AVAILABLE, "0.6.0"))
         self.assertEqual(lib.detail(), "Installed: 0.6.0. Update to this app's version.")
-        shutil.copy(self.tagged("0.10.0", "new.so"), self.installed())
+        shutil.copy(self.tagged("0.10.0", "new.so"), self.lp_installed())  # in either edition
         lib.refresh(self.game)
         self.assertEqual(lib.state, (library.NEWER_INSTALLED, "0.10.0"))
+        os.remove(self.installed())
+        lib.refresh(self.game)
+        self.assertEqual(lib.state, (library.NEWER_INSTALLED, "0.10.0"))  # and none in the other
+        shutil.copy(self.tagged("0.6.0", "old.so"), self.installed())
+        shutil.copy(self.tagged("0.6.0", "old.so"), self.lp_installed())
         shutil.copy(self.tagged("0.7.0", "other-build.so"), self.installed())  # the same version, another file
         lib.refresh(self.game)
         self.assertEqual(lib.state, (library.UPDATE_AVAILABLE, "0.7.0"))
@@ -474,6 +558,18 @@ class TheLibrary(Folders):
         self.assertEqual(lib.message, "Quit RS Re-ARMed first.")
         lib.refresh(self.game)
         self.assertIsNone(lib.message)  # gone once the app looks again
+
+    def test_either_editions_program_running_is_the_game_running(self):
+        seen = []
+        real = library.subprocess.run
+        self.addCleanup(setattr, library.subprocess, "run", real)
+
+        class Done:
+            def __init__(self, code):
+                self.returncode = code
+        library.subprocess.run = lambda argv, **_: (seen.append(argv[-1]), Done(0 if argv[-1] == "rs2014_lp" else 1))[1]
+        self.assertTrue(library.game_running())
+        self.assertEqual(seen, ["rs-rearmed", "rs2014_lp"])
 
     def test_versions(self):
         self.assertTrue(library.is_newer("0.10.0", "0.9.9"))
@@ -891,6 +987,34 @@ class TheWindow(Folders):
         self.pump()
         self.assertFalse(w.rows["Fretless"][1].get_active())
         self.assertEqual(w.status_label.get_text(), "RSMods.ini changed outside the app; reloaded")
+
+    def test_the_editions_switch_shows_with_learn_play_and_changes_the_file_shown(self):
+        w, st = self.window, self.window.store
+        self.assertFalse(w.editions.get_visible())  # the Mac game alone: no choice to show
+        lp = os.path.join(self.home, "learn-play", "game")
+        os.makedirs(lp)
+        with open(os.path.join(lp, "RSMods.ini"), "w") as f:
+            f.write("[Toggle Switches]\nFretless = off\n")
+        w.set_status()
+        self.assertTrue(w.editions.get_visible())
+        self.assertEqual(w.editions.get_tooltip_text(), "Each edition has its own RSMods.ini.")
+        self.assertEqual([b.get_label() for b in w.editions.get_children()], ["Mac game", "Learn & Play"])
+        self.assertTrue(w.edition_mac.get_active())
+        self.show("Highway & Neck")
+        self.assertTrue(w.rows["Fretless"][1].get_active())
+        w.edition_lp.set_active(True)
+        self.settle()
+        self.assertEqual(st.game_folder, lp)
+        self.assertFalse(w.rows["Fretless"][1].get_active())  # Learn & Play's file
+        self.assertEqual(w.folder_label.get_text(), lp)
+        w.rows["Fretless"][1].set_active(True)
+        self.pump()
+        with open(os.path.join(lp, "RSMods.ini")) as f:
+            self.assertIn("Fretless = on", f.read())
+        w.edition_mac.set_active(True)
+        self.settle()
+        self.assertEqual(st.game_folder, self.game)
+        self.assertTrue(w.rows["Fretless"][1].get_active())
 
     def test_a_list_that_grows_and_a_number(self):
         w, st = self.window, self.window.store
