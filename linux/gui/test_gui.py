@@ -233,6 +233,9 @@ class TheSettingsFile(unittest.TestCase):
 
 class Folders(unittest.TestCase):
     def setUp(self):
+        # (an x86-64 PC's, with the Mac game, on any machine: an arm64 Linux one's tests set it themselves)
+        self.addCleanup(setattr, library, "MACHINE", library.MACHINE)
+        library.MACHINE = "x86_64"
         self.tmp = tempfile.mkdtemp(prefix="rsm-gui-")
         self.addCleanup(shutil.rmtree, self.tmp, True)  # (a cleanup: it runs when a setUp after this one skips too)
         self.home = os.path.join(self.tmp, "home")
@@ -432,6 +435,17 @@ class TheStore(Folders):
         os.rmdir(self.game)
         self.assertEqual(store_module.default_game_folder(), os.path.join(self.home, "learn-play", "game"))
 
+    def test_on_arm64_learn_play_is_the_folder_shown_first(self):
+        old = os.environ.get("RS_NATIVE_HOME")
+        self.addCleanup(lambda: os.environ.__setitem__("RS_NATIVE_HOME", old) if old is not None
+                        else os.environ.pop("RS_NATIVE_HOME", None))
+        os.environ["RS_NATIVE_HOME"] = self.home
+        library.MACHINE = "aarch64"  # (RS Re-ARMed is Learn & Play alone there)
+        lp = os.path.join(self.home, "learn-play", "game")
+        self.assertEqual(store_module.default_game_folder(), lp)  # a game/ alone, no Mac game here: Learn & Play's
+        os.makedirs(lp)
+        self.assertEqual(store_module.default_game_folder(), lp)  # both
+
     def test_the_profiles_of_both_editions_are_backed_up(self):
         lp = os.path.join(self.home, "learn-play", "game")
         for edition, account in ((self.home, "123"), (os.path.dirname(lp), "456")):
@@ -522,6 +536,20 @@ class TheLibrary(Folders):
         self.assertEqual(lib.state, (library.INSTALLED, "0.7.0"))
         self.assertTrue(os.path.isfile(self.lp_installed()))
         self.assertFalse(os.path.exists(self.installed()))
+
+    def test_on_arm64_it_goes_into_learn_play_alone(self):
+        library.MACHINE = "aarch64"  # (RS Re-ARMed is Learn & Play alone there: a game/ is no edition of it)
+        lib = self.library()
+        lib.refresh(self.game)
+        self.assertEqual(lib.editions(), [os.path.dirname(self.lp_game)])
+        self.assertEqual(lib.detail(), "Install them into RS Re-ARMed's mods folder. The settings below work either way.")
+        lib.install(self.lp_game)
+        self.assertEqual(lib.state, (library.INSTALLED, "0.7.0"))
+        self.assertTrue(os.path.isfile(self.lp_installed()))
+        self.assertFalse(os.path.exists(self.installed()))
+        shutil.rmtree(os.path.dirname(self.lp_game))
+        lib.refresh(self.game)
+        self.assertEqual(lib.state, (library.NO_REARMED, None))
 
     def test_an_edition_without_it_is_an_update(self):
         lib = self.library()
@@ -987,6 +1015,12 @@ class TheWindow(Folders):
         self.pump()
         self.assertFalse(w.rows["Fretless"][1].get_active())
         self.assertEqual(w.status_label.get_text(), "RSMods.ini changed outside the app; reloaded")
+
+    def test_on_arm64_there_is_no_editions_switch(self):
+        library.MACHINE = "aarch64"
+        os.makedirs(os.path.join(self.home, "learn-play", "game"))
+        self.window.refresh_library()
+        self.assertFalse(self.window.editions.get_visible())  # Learn & Play alone
 
     def test_the_editions_switch_shows_with_learn_play_and_changes_the_file_shown(self):
         w, st = self.window, self.window.store

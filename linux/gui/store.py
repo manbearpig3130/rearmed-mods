@@ -10,6 +10,7 @@ import threading
 import backups
 import catalog
 import keys
+import library
 from ini import IniDocument
 
 
@@ -22,9 +23,12 @@ def default_home():
 
 
 def default_game_folder():
-    """The Mac game's folder; Learn & Play's when only Learn & Play is installed (Steam sells the Mac game no more)."""
+    """The Mac game's folder; Learn & Play's when only Learn & Play is installed (Steam sells the Mac game no more), and
+    on arm64 Linux, where RS Re-ARMed is Learn & Play alone."""
     home = default_home()
     mac, learn_play = os.path.join(home, "game"), os.path.join(home, "learn-play", "game")
+    if not library.mac_game_here():
+        return learn_play
     return learn_play if not os.path.isdir(mac) and os.path.isdir(learn_play) else mac
 
 

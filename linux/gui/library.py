@@ -1,10 +1,11 @@
 """Installs the mods library the app carries (rearmed-mods.so, built by linux/build.sh) into RS Re-ARMed's mods
 folders: <home>/mods for the Mac game, <home>/learn-play/mods for Learn & Play, the same file in both, for each
-edition installed. RS Re-ARMed loads them at startup. The Mac app's ModsLibrary.swift, without Song Stems' helper,
-which is a Mac program.
+edition installed (on arm64 Linux, Learn & Play's alone: mac_game_here). RS Re-ARMed loads them at startup. The Mac
+app's ModsLibrary.swift, without Song Stems' helper, which is a Mac program.
 """
 import filecmp
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -12,6 +13,16 @@ import subprocess
 FILE_NAME = "rearmed-mods.so"
 VERSION_MARKER = b"rearmed-mods-version:"
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+# The machine: RS Re-ARMed runs the Mac game's x86-64 code as it is, so not on arm64 Linux ("aarch64": Linux's name for
+# it; the Mac's is "arm64", where the tests run as on x86-64), whose RS Re-ARMed is Learn & Play alone
+MACHINE = platform.machine()
+
+
+def mac_game_here():
+    """Whether RS Re-ARMed can have the Mac game on this machine: not on arm64 Linux, where it is Learn & Play alone."""
+    return MACHINE != "aarch64"
+
 
 # The states, as the Mac app's: (name, version or None)
 NO_REARMED, NOT_INSTALLED, INSTALLED, UPDATE_AVAILABLE, NEWER_INSTALLED, NO_BUNDLED = (
@@ -78,8 +89,11 @@ class ModsLibrary:
         return version_of(self.bundled) if self.bundled else None
 
     def editions(self):
-        """The installed editions' folders, each with its game/ and mods/: the Mac game's, Learn & Play's."""
-        return [e for e in (self.home, os.path.join(self.home, "learn-play")) if os.path.isdir(os.path.join(e, "game"))]
+        """The installed editions' folders, each with its game/ and mods/: the Mac game's (but on arm64 Linux, where a
+        game/ is no Mac game RS Re-ARMed runs), Learn & Play's."""
+        editions = (self.home,) if mac_game_here() else ()
+        editions += (os.path.join(self.home, "learn-play"),)
+        return [e for e in editions if os.path.isdir(os.path.join(e, "game"))]
 
     def installed_path(self, edition=None):
         return os.path.join(edition or self.home, "mods", FILE_NAME)

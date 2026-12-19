@@ -6,7 +6,7 @@ keys open under it while it is on. It edits RSMods.ini in the game folder (~/.lo
 chosen with Change...): every change is saved at once and the mods pick it up while the game runs. The file's comments
 and the keys the app doesn't know are kept; editing the file elsewhere reloads it here. Where Learn & Play is installed
 too (its game folder learn-play/game), the footer switches between the two editions, each with its own RSMods.ini, and
-the library is installed into both.
+the library is installed into both. On arm64 Linux RS Re-ARMed is Learn & Play alone, and so is the app.
 
     python3 linux/gui/app.py [--game-folder DIR]
 
@@ -328,7 +328,8 @@ class App(Gtk.Window):
         return False
 
     def draw_editions(self):
-        self.editions.set_visible(self.store.has_learn_play)
+        # (on arm64 Linux, Learn & Play alone: nothing to switch to)
+        self.editions.set_visible(self.store.has_learn_play and library_module.mac_game_here())
         shown = self.edition_lp if self.store.is_learn_play else self.edition_mac
         if not shown.get_active():
             was, self.loading = self.loading, True
