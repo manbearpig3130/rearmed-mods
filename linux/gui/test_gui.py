@@ -595,6 +595,105 @@ class TheLauncher(unittest.TestCase):
             self.assertEqual(f.read(), "the first")
         self.assertEqual(os.listdir(os.path.dirname(self.kept)), [os.path.basename(self.kept)])
 
+    def start(self, appimage=True):
+        """rearmed-mods (no switch) from the AppImage, or from a checkout, with a python3 that says it was started."""
+        bin_dir = os.path.join(self.tmp, "bin")
+        os.makedirs(bin_dir, exist_ok=True)
+        with open(os.path.join(bin_dir, "python3"), "w") as f:
+            f.write('#!/bin/sh\n[ "$1" = -c ] || echo started\n')
+        os.chmod(os.path.join(bin_dir, "python3"), 0o755)
+        if not os.path.exists(self.appimage):
+            with open(self.appimage, "w") as f:
+                f.write("this one")
+        env = dict(os.environ, XDG_DATA_HOME=self.data, PATH=bin_dir + os.pathsep + os.environ["PATH"])
+        env.pop("APPIMAGE", None)
+        env.pop("APPDIR", None)
+        if appimage:
+            env.update(APPIMAGE=self.appimage, APPDIR=self.appdir)
+        done = subprocess.run(["sh", self.launcher], env=env, capture_output=True, text=True)
+        self.assertEqual((done.returncode, done.stdout), (0, "started\n"), done.stderr)  # (whatever became of the entry)
+        return done
+
+    def read(self, path):
+        with open(path) as f:
+            return f.read()
+
+    def test_a_start_writes_a_hidden_entry_for_the_title_bars_icon(self):
+        # (KWin takes a Wayland window's icon from the entry named as its app id, and from nothing else)
+        self.start()
+        entry = self.read(self.entry)
+        self.assertIn('Exec="%s"' % os.path.realpath(self.appimage), entry)
+        named_icon = os.path.join(self.data, "icons", "hicolor", "scalable", "apps", "rearmed-mods.svg")
+        # (the icon by its file's path: Plasma's taskbar keeps a name it didn't find once for the whole login)
+        for line in ("NoDisplay=true", "Icon=" + named_icon, "StartupWMClass=rearmed-mods"):
+            self.assertIn(line + "\n", entry)
+        self.assertEqual(self.read(named_icon), "<svg/>")
+        self.assertFalse(os.path.exists(self.kept))  # (no copy kept: that is the menu's)
+        self.assertEqual([n for n in os.listdir(os.path.dirname(self.entry)) if n.endswith(".new")], [])
+        with open(os.path.join(self.appdir, "usr", "share", "rearmed-mods", "gui", "icon", "AppIcon.svg"), "w") as f:
+            f.write("<svg>newer</svg>")
+        self.start()
+        self.assertEqual(self.read(named_icon), "<svg>newer</svg>")
+        self.start(appimage=False)  # (from a checkout: the entry starts the script)
+        self.assertIn('Exec="%s"' % os.path.realpath(self.launcher), self.read(self.entry))
+
+    def test_a_hidden_entry_naming_the_icon_by_its_theme_name_is_written_again(self):
+        self.start()
+        entry = self.read(self.entry)
+        named_icon = os.path.join(self.data, "icons", "hicolor", "scalable", "apps", "rearmed-mods.svg")
+        with open(self.entry, "w") as f:  # (as the test builds before wrote it)
+            f.write(entry.replace("Icon=" + named_icon, "Icon=rearmed-mods"))
+        self.start()
+        self.assertEqual(self.read(self.entry), entry)
+
+    def test_the_menus_entry_names_the_icon_by_its_path(self):
+        self.assertEqual(self.menu("the first").returncode, 0)
+        named_icon = os.path.join(self.data, "icons", "hicolor", "scalable", "apps", "rearmed-mods.svg")
+        self.assertIn("Icon=%s\n" % named_icon, self.read(self.entry))
+        self.assertEqual(self.read(named_icon), "<svg/>")
+
+    def test_a_backslash_in_the_icons_path_is_written_as_a_desktop_entry_string(self):
+        self.data = os.path.join(self.tmp, "da\\ta")
+        self.entry = os.path.join(self.data, "applications", "rearmed-mods.desktop")
+        self.start()
+        named_icon = os.path.join(self.data, "icons", "hicolor", "scalable", "apps", "rearmed-mods.svg")
+        self.assertTrue(os.path.exists(named_icon))
+        self.assertIn("Icon=%s\n" % named_icon.replace("\\", "\\\\"), self.read(self.entry))
+
+    def test_a_start_leaves_an_entry_that_is_not_its_own(self):
+        os.makedirs(os.path.dirname(self.entry))
+        with open(self.entry, "w") as f:
+            f.write("[Desktop Entry]\nName=mine\n")
+        self.start()
+        self.assertEqual(self.read(self.entry), "[Desktop Entry]\nName=mine\n")
+        os.remove(self.entry)
+        self.assertEqual(self.menu("the first").returncode, 0)  # the menu's entry replaces the hidden one
+        menu_entry = self.read(self.entry)
+        self.assertNotIn("NoDisplay", menu_entry)
+        self.start()
+        self.assertEqual(self.read(self.entry), menu_entry)
+
+    def test_a_hidden_entry_keeps_no_copy(self):
+        self.start()
+        os.makedirs(os.path.dirname(self.kept))
+        with open(self.kept, "w") as f:  # (left by the menu, whose entry is gone)
+            f.write("the first")
+        self.start()
+        self.assertEqual(self.read(self.kept), "the first")
+        self.assertIn('Exec="%s"' % self.kept, self.read(self.entry))
+
+    def test_a_home_that_cant_be_written_still_starts_the_app(self):
+        os.makedirs(self.data)
+        with open(os.path.join(self.data, "applications"), "w") as f:  # (not a folder)
+            f.write("")
+        self.start()
+        if os.geteuid() != 0:  # (root writes a read-only folder all the same)
+            shutil.rmtree(self.data)
+            os.makedirs(self.data, 0o555)
+            self.addCleanup(os.chmod, self.data, 0o755)
+            self.start()
+            self.assertEqual(os.listdir(self.data), [])
+
 
 class TheScreens(unittest.TestCase):
     """Start On Secondary Monitor's list: GDK's screens, by their corners in the desktop's coordinates."""
