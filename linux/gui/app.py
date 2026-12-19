@@ -218,8 +218,11 @@ class App(Gtk.Window):
 
     # --- the bars ----------------------------------------------------------------------------------------------
     def refresh_library(self):
+        """The library's bar, and the editions' switch: as the window comes forward too, so that a Learn & Play
+        installed while the app is open gets its switch."""
         self.library.refresh(self.store.game_folder)
         self.draw_library_bar()
+        self.draw_editions()
 
     def draw_library_bar(self):
         lib, bar = self.library, self.library_bar

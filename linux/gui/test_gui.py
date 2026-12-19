@@ -995,7 +995,7 @@ class TheWindow(Folders):
         os.makedirs(lp)
         with open(os.path.join(lp, "RSMods.ini"), "w") as f:
             f.write("[Toggle Switches]\nFretless = off\n")
-        w.set_status()
+        w.refresh_library()  # (as the window comes forward)
         self.assertTrue(w.editions.get_visible())
         self.assertEqual(w.editions.get_tooltip_text(), "Each edition has its own RSMods.ini.")
         self.assertEqual([b.get_label() for b in w.editions.get_children()], ["Mac game", "Learn & Play"])
