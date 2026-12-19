@@ -187,15 +187,17 @@ class SettingsStore:
         return os.path.join(self.game_folder, backups.ROOT_NAME)
 
     def back_up_profiles(self, even_if_off=False, done=None):
-        """Backs up the profiles of both editions (each into its own game folder) off the main thread: when the app
-        opens with Backup Profile on, and with Back Up Now. DONE(status) is called on that thread when it is over."""
+        """Backs up the profiles of both editions (each into its own game folder; on arm64 Linux Learn & Play's alone)
+        off the main thread: when the app opens with Backup Profile on, and with Back Up Now. DONE(status) is called on
+        that thread when it is over."""
         if not even_if_off and not self.is_on("BackupProfile"):
             return
         try:
             keep = int(self.value(catalog.GUI_SETTINGS, "NumberOfBackups"))
         except ValueError:
             keep = 50
-        folders = [f for f in (os.path.join(self.home, "game"), self.learn_play_folder) if os.path.isdir(f)]
+        mac = (os.path.join(self.home, "game"),) if library.mac_game_here() else ()  # (a game/ on arm64 is none of its)
+        folders = [f for f in mac + (self.learn_play_folder,) if os.path.isdir(f)]
 
         def work():
             failed, made = [], []

@@ -462,6 +462,22 @@ class TheStore(Folders):
         self.assertTrue(os.path.isdir(os.path.join(self.game, backups.ROOT_NAME, "123", backups.TIER_NAME)))
         self.assertTrue(os.path.isdir(os.path.join(lp, backups.ROOT_NAME, "456", backups.TIER_NAME)))
 
+    def test_on_arm64_the_profiles_of_learn_play_alone_are_backed_up(self):
+        library.MACHINE = "aarch64"  # (RS Re-ARMed is Learn & Play alone there: a game/ is no edition of it)
+        lp = os.path.join(self.home, "learn-play", "game")
+        for edition, account in ((self.home, "123"), (os.path.dirname(lp), "456")):
+            remote = os.path.join(edition, "steam", account, "221680", "remote")
+            os.makedirs(remote)
+            with open(os.path.join(remote, "LocalProfiles.json"), "w") as f:
+                f.write("list")
+        os.makedirs(lp, exist_ok=True)
+        out, done = [], threading.Event()
+        SettingsStore(lp, self.prefs).back_up_profiles(even_if_off=True, done=lambda s: (out.append(s), done.set()))
+        self.assertTrue(done.wait(30))
+        self.assertEqual(out[0], "Backed up the profiles (1 save folder)")
+        self.assertTrue(os.path.isdir(os.path.join(lp, backups.ROOT_NAME, "456", backups.TIER_NAME)))
+        self.assertFalse(os.path.exists(os.path.join(self.game, backups.ROOT_NAME)))
+
     def test_the_tones_the_library_listed(self):
         st = self.store("")
         self.assertEqual(st.profile_tones(), [])
