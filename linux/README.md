@@ -119,13 +119,15 @@ its line of text over the frame. With Seven-String Guitar and Plain Packages on,
 mid points hooked, and the game goes through the title, the profiles and the main menu into Learn a Song's list. All
 of that with no window and no one playing.
 
-Learn & Play, on the same PC, with a development build of the RS Re-ARMed after 1.23.0: the settings app on a home
-with Learn & Play alone opens on its folder, installs the library into `learn-play/mods` and writes its `RSMods.ini`
-(as `build.sh --install` does); the game loads the library (`rearmed-mods 0.22.0 loaded on win-x86, 38 mods`), and
-with Seven-String Guitar and Plain Packages on, their 744 edits are written and 171 mid points hooked (34 more the Mac
-needs are none there). It finds the overlay and render APIs, `rs_picture_grade` and the Darwin layer's Core Audio
-calls, and a volume key reaches the mod, which reads the game's mixer and shows its line over the title screen. With
-no window and no one playing, and no sound (so Override Input Volume found no device to set).
+Learn & Play, on the same PC, with a development build of the RS Re-ARMed after 1.23.0: the settings app on a home with
+Learn & Play alone opens on its folder, installs the library into `learn-play/mods` and writes its `RSMods.ini` (as
+`build.sh --install` does); the game loads the library (`rearmed-mods 0.22.0 loaded on win-x86, 38 mods`), and with
+Seven-String Guitar and Plain Packages on, their 744 edits are written and 171 mid points hooked (34 more the Mac needs
+are none there). It finds the overlay and render APIs, `rs_picture_grade` and the Darwin layer's Core Audio calls, and a
+volume key reaches the mod, which reads the game's mixer and shows its line over the title screen. The colors' rules
+find Learn & Play's textures by their hashes: with Custom String Colors, the renderer logs `a rule found its texture`
+for both note ramps, and its texture log (`RS_GL_TEX_LOG`) has the lanes', gutters' and fret numbers' hashes too, none
+of the Mac game's. With no window and no one playing, and no sound (so Override Input Volume found no device to set).
 
 On GitHub the Tests workflow (`.github/workflows/tests.yml`) runs the same tests with Docker, in the container the
 AppImage is built in, with the settings app's window on a virtual display (Xvfb), and they pass there too.
