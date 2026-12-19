@@ -97,11 +97,12 @@ Profile, which is on as in RSMods.
 
 The AppImage is Re-ARMed Mods as the Mac has it, in GTK: the same pages, mods, settings and keys, and the same switch
 between the Mac game's and Learn & Play's settings. It carries the library and copies it into RS Re-ARMed's Linux home,
-`~/.local/share/rs-rearmed/mods/`, and `learn-play/mods/` if Learn & Play is installed, which the game loads at startup; a newer AppImage offers **Update Mods**, and **Remove Mods** takes the library out again.
-`--menu` (`./Re-ARMed_Mods-<version>-x86_64.AppImage --menu`) adds the app to the desktop's applications menu, with a
-copy of the AppImage kept in `~/.local/share/rearmed-mods/`, so the download can go; `--no-menu` takes out the entry,
-the kept copy and its icon. The game creates `RSMods.ini` in `~/.local/share/rs-rearmed/game/` (`learn-play/game/` for
-Learn & Play) on its first start with the mods. More, and what differs from the Mac, in [`linux/README.md`](linux/README.md).
+`~/.local/share/rs-rearmed/mods/`, and `learn-play/mods/` if Learn & Play is installed, which the game loads at startup;
+a newer AppImage offers **Update Mods**, and **Remove Mods** takes the library out again. `--menu`
+(`./Re-ARMed_Mods-<version>-x86_64.AppImage --menu`) adds the app to the desktop's applications menu, with a copy of the
+AppImage kept in `~/.local/share/rearmed-mods/`, so the download can go; `--no-menu` takes out the entry, the kept copy
+and its icon. The game creates `RSMods.ini` in `~/.local/share/rs-rearmed/game/` (`learn-play/game/` for Learn & Play)
+on its first start with the mods. More, and what differs from the Mac, in [`linux/README.md`](linux/README.md).
 
 ### From source
 
@@ -117,9 +118,10 @@ is the settings app ([`linux/README.md`](linux/README.md)).
 
 To uninstall, remove the mods in the app (or delete `rearmed-mods.dylib` from the mods folders), then delete the app
 and, if you like, `RSMods.ini` in the game folder. On Linux, remove the mods in the app (or delete `rearmed-mods.so`
-from `~/.local/share/rs-rearmed/mods/` and `learn-play/mods/`); if you added the app to the menu, run the AppImage with `--no-menu`, which
-takes out the menu entry, the kept copy and its icon. Then delete the AppImage and, if you like, `RSMods.ini` in the
-game folders (`~/.local/share/rs-rearmed/game/`, `learn-play/game/`) and the app's preferences (`~/.config/rearmed-mods/`).
+from `~/.local/share/rs-rearmed/mods/` and `learn-play/mods/`); if you added the app to the menu, run the AppImage with
+`--no-menu`, which takes out the menu entry, the kept copy and its icon. Then delete the AppImage and, if you like,
+`RSMods.ini` in the game folders (`~/.local/share/rs-rearmed/game/`, `learn-play/game/`) and the app's preferences
+(`~/.config/rearmed-mods/`).
 
 ## Settings
 

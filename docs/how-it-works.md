@@ -50,22 +50,26 @@ Consequences for the mods:
 ## RS Re-ARMed on Linux
 
 RS Re-ARMed's Linux edition runs the Mac game on an x86-64 PC. It translates nothing: the game's own x86-64 code runs
-as it is, at its own addresses, under a program that loads it and answers its calls to macOS. That program has the
-Mac app's runtime and mod loader, so a mod finds the same ways in, by the Mac game's names:
+as it is, at its own addresses, under a program that loads it and answers its calls to macOS. From the RS Re-ARMed
+after 1.23.0 it runs Learn & Play too, translated as on the Mac, in a program of its own (`rs2014_lp`). Both programs
+have the Mac apps' runtime and mod loader, so a mod finds the same ways in, by each game's names:
 
-- **A mods folder**: every `.so` in `~/.local/share/rs-rearmed/mods/` (`RS_LOAD_MODS=0` and `RS_MODS_PATH` as on the
-  Mac). The game folder, with `RSMods.ini`, is `~/.local/share/rs-rearmed/game/`.
-- **Hook points, mid points and edits**, the Mac game's, which the program writes into the loaded code. A new one is a
+- **A mods folder**: every `.so` in `~/.local/share/rs-rearmed/mods/`, or `rs-rearmed/learn-play/mods/` for Learn &
+  Play (`RS_LOAD_MODS=0` and `RS_MODS_PATH` as on the Mac). The game folder, with `RSMods.ini`, is
+  `~/.local/share/rs-rearmed/game/`, or `learn-play/game/` (the folder named in `learn-play/game-dir`, as on the Mac).
+- **Hook points, mid points and edits**, each game's, which the program writes into the loaded code. A new one is a
   new RS Re-ARMed release there too, with nothing rebuilt on the player's PC.
-- **The runtime, exported**, as on the Mac, with the Mac game's tables (`rc_target()` is `mac-x64`). `rc_slide` is 0:
-  the image is at its own addresses.
-- **The overlay API and the render API**, on its OpenGL; the render API with the Mac's textures' hashes.
+- **The runtime, exported**, as on the Mac, with each game's tables. For the Mac game `rc_target()` is `mac-x64` and
+  `rc_slide` is 0: the image is at its own addresses. For Learn & Play `rc_target()` is `win-x86` and `rc_slide` the
+  base of the 4 GB guest window, as on the Mac.
+- **The overlay API and the render API**, on its OpenGL; the render API with each game's textures' hashes, as on the
+  Mac (the Mac game's RGB, Learn & Play's BGRA, `mod_colors.c`).
 - **Two exports of its own** where the Mac library uses macOS: `rs_picture_grade` grades the shown frame through a
   color cube, where the Mac's Sunlight puts a Core Image filter on the window, and `rs_window_screen` starts the game's
   window on a screen, where the Mac's Start On Secondary Monitor moves its `NSWindow`.
 - **Names the library finds in the program** where the Mac's call macOS: the Darwin layer's Core Audio calls
   (`dw_AudioObject…`, `dw_CFStringGetCString`, `dw_CFRelease`) for Override Input Volume, and SDL 3's
-  `SDL_GetModState` for the Control and Shift keys.
+  `SDL_GetModState` for the Control and Shift keys. Learn & Play's program has them all too.
 
 The library is built for it from the same sources, as `rearmed-mods.so`, with what it takes from macOS in `linux/`
 ([`linux/README.md`](../linux/README.md)).

@@ -44,7 +44,7 @@ made elsewhere is read back. A key is recorded by its place on the keyboard, whi
 F11 and Alt+Enter are RS Re-ARMed's full-screen keys on Linux and never reach the game, so the app doesn't record F11,
 and shows one already in the file in orange. Where Learn & Play is installed, the switch at the bottom left (**Mac
 game**, **Learn & Play**) goes between the two editions' `RSMods.ini`, as on the Mac; with Learn & Play alone, the app
-opens on its folder. Back Up Profiles backs up the profiles of both, each into its own game folder.
+opens on its folder. Backup Profile backs up the profiles of both, each into its own game folder.
 
 ## As an AppImage
 
