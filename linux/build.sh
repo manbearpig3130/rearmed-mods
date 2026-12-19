@@ -1,5 +1,6 @@
 #!/bin/sh
-# Build rearmed-mods.so, the library for RS Re-ARMed on Linux (x86-64), from the same sources as the Mac's.
+# Build rearmed-mods.so, the library for RS Re-ARMed on Linux (x86-64, or arm64 for Learn & Play), from the same
+# sources as the Mac's.
 #   linux/build.sh              -> build/linux/rearmed-mods.so
 #   linux/build.sh --install    also copy it into RS Re-ARMed's mods folders, of each edition installed: the Mac
 #                               game's <home>/mods, Learn & Play's <home>/learn-play/mods (home: $RS_NATIVE_HOME,
@@ -31,6 +32,9 @@ cc=${CC:-cc}
 # (RTLD_GLOBAL), where a name both have is the program's, for the library's own calls too (RS Re-ARMed has a
 # copyfile). So the library offers none but rc_mod_abi (rc_mod.h).
 cflags="-std=gnu11 -O2 -g -fPIC -fvisibility=hidden -Wall -Wno-unused-function -Wno-format-truncation -Wno-unknown-pragmas -Wno-builtin-declaration-mismatch -ffp-contract=off -fno-strict-aliasing -pthread -include $here/linux/compat/rsm_linux.h -I$here/linux/compat -I$here/src -I$here/pitch -I$here/include/rs-rearmed -DREARMED_MODS_VERSION=\"$version\""
+# arm64 (the compiler's machine, so that a cross compiler builds for it too): plain char is unsigned there and signed
+# on the Mac, where the sources are written and tried, and in RS Re-ARMed's arm64 build, so it is made signed.
+case $($cc -dumpmachine 2>/dev/null) in aarch64*) cflags="$cflags -fsigned-char" ;; esac
 # A compiler without #embed (gcc before 15, as on an older system's base): each file the sources embed is written
 # out as a list of its bytes (build/linux/embed/<name>.inc), which they include in its place.
 if ! printf '#if !defined(__has_embed)\n#error no embed\n#endif\n' | $cc -x c -E - >/dev/null 2>&1; then

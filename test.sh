@@ -14,6 +14,8 @@ if [ $mac = 1 ]; then
 else
   # (compat.o with every test: the ones that read a profile or an archive use its cipher)
   cc="${CC:-cc} -std=gnu11 -g -Wall -Wno-unused-function -Wno-format-truncation -Wno-unknown-pragmas -Wno-builtin-declaration-mismatch -pthread -include $here/linux/compat/rsm_linux.h -I$here/linux/compat -I$here/src -I$here/include/rs-rearmed -I$here/tests -DREARMED_MODS_VERSION=\"test\""
+  # (plain char signed on arm64, as linux/build.sh builds the library there)
+  case $(${CC:-cc} -dumpmachine 2>/dev/null) in aarch64*) cc="$cc -fsigned-char" ;; esac
   $cc -O2 -c "$here/linux/compat.c" -o "$out/compat.o"
   text=-DRSM_NO_TEXT  # (as linux/build.sh decides it)
   if ! command -v pkg-config >/dev/null; then
