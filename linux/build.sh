@@ -1,8 +1,9 @@
 #!/bin/sh
 # Build rearmed-mods.so, the library for RS Re-ARMed on Linux (x86-64), from the same sources as the Mac's.
 #   linux/build.sh              -> build/linux/rearmed-mods.so
-#   linux/build.sh --install    also copy it into RS Re-ARMed's mods folder ($RS_NATIVE_HOME/mods, default
-#                               ~/.local/share/rs-rearmed/mods). Quit the game first.
+#   linux/build.sh --install    also copy it into RS Re-ARMed's mods folders, of each edition installed: the Mac
+#                               game's <home>/mods, Learn & Play's <home>/learn-play/mods (home: $RS_NATIVE_HOME,
+#                               default ~/.local/share/rs-rearmed). Quit the game first.
 # Needs a C compiler and zlib's headers; with FreeType's and fontconfig's, and pkg-config to find them (pkg-config
 # freetype2 fontconfig), the mods' text shows, and without them the library is built to draw none. What macOS has
 # and Linux has not is in linux/ (compat.c behind the headers of linux/compat, overlay.c, platform.c);
@@ -57,11 +58,15 @@ echo "rearmed-mods $version: $out/rearmed-mods.so"
 
 if [ $install = 1 ]; then
   home=${RS_NATIVE_HOME:-"${XDG_DATA_HOME:-$HOME/.local/share}/rs-rearmed"}
-  if pgrep -x rs-rearmed >/dev/null; then echo "quit the game first" >&2; exit 1; fi
-  [ -d "$home/game" ] || { echo "no RS Re-ARMed install at $home" >&2; exit 1; }
-  mkdir -p "$home/mods"
-  # a new file renamed over the old one, never a loaded library overwritten in place
-  cp "$out/rearmed-mods.so" "$home/mods/rearmed-mods.so.new"
-  mv -f "$home/mods/rearmed-mods.so.new" "$home/mods/rearmed-mods.so"
-  echo "installed: $home/mods/rearmed-mods.so"
+  # (the Mac game's program, Learn & Play's)
+  if pgrep -x rs-rearmed >/dev/null || pgrep -x rs2014_lp >/dev/null; then echo "quit the game first" >&2; exit 1; fi
+  [ -d "$home/game" ] || [ -d "$home/learn-play/game" ] || { echo "no RS Re-ARMed install at $home" >&2; exit 1; }
+  for edition in "$home" "$home/learn-play"; do
+    [ -d "$edition/game" ] || continue
+    mkdir -p "$edition/mods"
+    # a new file renamed over the old one, never a loaded library overwritten in place
+    cp "$out/rearmed-mods.so" "$edition/mods/rearmed-mods.so.new"
+    mv -f "$edition/mods/rearmed-mods.so.new" "$edition/mods/rearmed-mods.so"
+    echo "installed: $edition/mods/rearmed-mods.so"
+  done
 fi
