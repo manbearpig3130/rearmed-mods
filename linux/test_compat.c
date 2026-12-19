@@ -1,6 +1,7 @@
 // What linux/ has in macOS's place, checked on Linux (test.sh runs it there): the digest and the cipher against the
 // standards' own examples (FIPS 180-4, FIPS 197, SP 800-38A), memory read where it is and refused where it is not,
 // the mappings, a file copied, and the overlay's text and PNG.
+#include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -8,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/uio.h>
 #include <unistd.h>
 #include <zlib.h>
 
@@ -86,13 +88,20 @@ int main(void) {
   // memory: read where it is, refused where it is gone, never a fault
   uint64_t here = 0x1122334455667788ull, got = 0;
   mach_vm_size_t n = 0;
-  CHECK(!mach_vm_read_overwrite(mach_task_self(), (uintptr_t)&here, 8, (uintptr_t)&got, &n) && n == 8 && got == here);
+  // (qemu-user, which runs the tests of an arm64 build on an x86-64 PC, has no process_vm_readv: where
+  // linux/container-build.sh says the build is emulated, RSM_EMULATED, that is said, not failed)
+  struct iovec into = {&got, 8}, out_of = {&here, 8};
+  errno = 0;
+  int no_readv = getenv("RSM_EMULATED") && process_vm_readv(getpid(), &into, 1, &out_of, 1, 0) < 0 && errno == ENOSYS;
+  if (no_readv) printf("test_compat: no process_vm_readv here (emulated): the memory reads are not checked\n");
+  CHECK(no_readv || (!mach_vm_read_overwrite(mach_task_self(), (uintptr_t)&here, 8, (uintptr_t)&got, &n) && n == 8 &&
+                     got == here));
   size_t page = (size_t)vm_page_size;
   uint8_t *m = mmap(NULL, 3 * page, PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   CHECK(m != MAP_FAILED);
   munmap(m + page, page);  // a hole in the middle
   CHECK(mach_vm_read_overwrite(mach_task_self(), (uintptr_t)(m + page), 8, (uintptr_t)&got, &n) != 0);
-  CHECK(!mach_vm_read_overwrite(mach_task_self(), (uintptr_t)m, 8, (uintptr_t)&got, &n) && got == 0);
+  CHECK(no_readv || (!mach_vm_read_overwrite(mach_task_self(), (uintptr_t)m, 8, (uintptr_t)&got, &n) && got == 0));
 
   // the mappings: the one an address is in, and from an address in a hole the next one
   mach_vm_address_t at = (uintptr_t)m + 16;
