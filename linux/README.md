@@ -9,6 +9,10 @@ It needs RS Re-ARMed's Linux edition, 1.23.0 or later (its first release), which
 mid points and the overlay and render APIs; Learn & Play needs the RS Re-ARMed after 1.23.0, the first with Learn &
 Play on Linux.
 
+On arm64 Linux, where RS Re-ARMed builds Learn & Play alone (not released), the same sources build for arm64
+(`container-build.sh aarch64`, below), with plain `char` signed as on the Mac; there the settings app and `--install`
+cover Learn & Play's folders alone.
+
 ## Build and install
 
 ```sh
@@ -51,6 +55,7 @@ opens on its folder. Backup Profile backs up the profiles of both, each into its
 ```sh
 linux/container-build.sh         # build/linux/Re-ARMed_Mods-<version>-x86_64.AppImage, in a container (podman or docker)
 linux/container-build.sh --test  # the same after ./test.sh in the container, as a release is built
+linux/container-build.sh aarch64 # build/linux-aarch64/Re-ARMed_Mods-<version>-aarch64.AppImage, for arm64 (not released)
 linux/appimage.sh                # the same from this system's build (after linux/build.sh)
 ```
 
@@ -60,7 +65,8 @@ with FreeType's and fontconfig's headers), so the library and the AppImage run o
 newer, as RS Re-ARMed's own AppImage does; `appimage.sh` fetches appimagetool and its runtime once, each a fixed
 release checked against its SHA-256. It uses the system's Python 3 with GTK 3, and FUSE to mount itself (or
 `--appimage-extract-and-run` without). The container is x86-64 on any machine, as the AppImage is (podman or Docker
-on an Apple Silicon Mac emulates it, more slowly), and `appimage.sh` refuses a library built for another machine.
+on an Apple Silicon Mac emulates it, more slowly), or arm64 with `aarch64` (an x86-64 PC emulates it with qemu-user);
+`appimage.sh` makes the AppImage of the library's machine, and refuses a library for any other.
 
 From the AppImage, `--menu` keeps a copy of it in `~/.local/share/rearmed-mods/` and the menu's entry starts that,
 so the download can go; an AppImage opened later while the menu has the app becomes that copy, so the menu starts
@@ -128,6 +134,13 @@ volume key reaches the mod, which reads the game's mixer and shows its line over
 find Learn & Play's textures by their hashes: with Custom String Colors, the renderer logs `a rule found its texture`
 for both note ramps, and its texture log (`RS_GL_TEX_LOG`) has the lanes', gutters' and fret numbers' hashes too, none
 of the Mac game's. With no window and no one playing, and no sound (so Override Input Volume found no device to set).
+
+arm64, not on arm64 hardware: `container-build.sh --test aarch64` on the same PC, in an arm64 container emulated by
+qemu-user, passes the same tests (but for two memory reads qemu-user can't make) and makes the arm64 AppImage. The
+library links to the same 20 names of the runtime as the x86-64 one, and those and the names it looks up are all
+exported by a development build of RS Re-ARMed's arm64 Learn & Play (or its renderer's library). That program loads no
+mod under qemu-user (no system-call filter), so a stand-in for it loaded the library, which asked for the same hook
+points, mid points and edit groups as the x86-64 library does.
 
 On GitHub the Tests workflow (`.github/workflows/tests.yml`) runs the same tests with Docker, in the container the
 AppImage is built in, with the settings app's window on a virtual display (Xvfb), and they pass there too.

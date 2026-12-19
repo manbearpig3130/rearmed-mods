@@ -63,6 +63,8 @@ not made or endorsed by the RSMods team, and not affiliated with Ubisoft. Rocksm
   not on Linux. The AppImage runs on a system with glibc 2.35 (Ubuntu 22.04) or newer, and needs Python 3 with GTK 3,
   which a Linux desktop has, and FUSE. To build from source: a C compiler and zlib's headers, and FreeType's and
   fontconfig's for the mods' text ([`linux/README.md`](linux/README.md)).
+- On arm64 Linux (not released), where RS Re-ARMed builds Learn & Play alone: the same library and app, built for
+  arm64 with `linux/container-build.sh aarch64`, for Learn & Play's mods folder.
 
 rearmed-mods doesn't change the game or RS Re-ARMed: it is one library in each edition's mods folder. Delete it and the game
 is as before.
